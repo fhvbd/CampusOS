@@ -38,11 +38,127 @@
 }
 
 /* ==========================================================================
-   Liquid Glass 2.0 Optical Engine (Specular Rim + Chromatic Glow + Presets)
+   Liquid Glass 2.0 Optical Engine (Houdini @property Morphing + Presets)
    ========================================================================== */
+@property --glass-blur {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 24px;
+}
+
+@property --glass-saturate {
+  syntax: '<percentage>';
+  inherits: true;
+  initial-value: 240%;
+}
+
+@property --glass-ambient-opacity {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0.72;
+}
+
+@property --glass-border {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgba(255, 255, 255, 0.95);
+}
+
+@property --glass-hover-border {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgba(255, 255, 255, 1);
+}
+
+@property --glass-specular-top {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgba(255, 255, 255, 1);
+}
+
+@property --glass-specular-bottom {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgba(59, 130, 246, 0.28);
+}
+
+@property --glass-bg-start {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgba(255, 255, 255, 0.76);
+}
+
+@property --glass-bg-mid {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgba(255, 255, 255, 0.48);
+}
+
+@property --glass-bg-end {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgba(59, 130, 246, 0.12);
+}
+
+@property --glass-hover-bg-start {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgba(255, 255, 255, 0.9);
+}
+
+@property --glass-hover-bg-mid {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgba(255, 255, 255, 0.62);
+}
+
+@property --glass-hover-bg-end {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgba(59, 130, 246, 0.16);
+}
+
+@property --glass-border-start {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgba(255, 255, 255, 0.98);
+}
+
+@property --glass-border-mid {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgba(99, 102, 241, 0.52);
+}
+
+@property --glass-border-end {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgba(56, 189, 248, 0.44);
+}
+
+@property --glass-pill-start {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgba(255, 255, 255, 0.78);
+}
+
+@property --glass-pill-end {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgba(255, 255, 255, 0.54);
+}
+
 :root {
+  --glass-morph-duration: 520ms;
+  --glass-morph-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --glass-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.76) 0%, rgba(255, 255, 255, 0.48) 45%, var(--accent-bg-subtle, rgba(59, 130, 246, 0.12)) 100%);
   --glass-hover-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.90) 0%, rgba(255, 255, 255, 0.62) 45%, var(--accent-bg-subtle, rgba(59, 130, 246, 0.16)) 100%);
+  --glass-bg-start: rgba(255, 255, 255, 0.76);
+  --glass-bg-mid: rgba(255, 255, 255, 0.48);
+  --glass-bg-end: var(--accent-bg-subtle, rgba(59, 130, 246, 0.12));
+  --glass-hover-bg-start: rgba(255, 255, 255, 0.90);
+  --glass-hover-bg-mid: rgba(255, 255, 255, 0.62);
+  --glass-hover-bg-end: var(--accent-bg-subtle, rgba(59, 130, 246, 0.16));
   --glass-blur: 24px;
   --glass-saturate: 240%;
   --glass-border: rgba(255, 255, 255, 0.95);
@@ -54,10 +170,34 @@
     rgba(56, 189, 248, 0.44) 78%,
     rgba(255, 255, 255, 0.92) 100%
   );
+  --glass-border-start: rgba(255, 255, 255, 0.98);
+  --glass-border-mid: var(--accent-border, rgba(99, 102, 241, 0.52));
+  --glass-border-end: rgba(56, 189, 248, 0.44);
   --glass-specular-top: rgba(255, 255, 255, 1);
   --glass-specular-bottom: var(--accent-glow, rgba(59, 130, 246, 0.28));
   --glass-ambient-opacity: 0.72;
   --glass-pill-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.78) 0%, rgba(255, 255, 255, 0.54) 100%);
+  --glass-pill-start: rgba(255, 255, 255, 0.78);
+  --glass-pill-end: rgba(255, 255, 255, 0.54);
+  transition:
+    --glass-blur var(--glass-morph-duration) var(--glass-morph-ease),
+    --glass-saturate var(--glass-morph-duration) var(--glass-morph-ease),
+    --glass-ambient-opacity var(--glass-morph-duration) var(--glass-morph-ease),
+    --glass-border var(--glass-morph-duration) var(--glass-morph-ease),
+    --glass-hover-border var(--glass-morph-duration) var(--glass-morph-ease),
+    --glass-specular-top var(--glass-morph-duration) var(--glass-morph-ease),
+    --glass-specular-bottom var(--glass-morph-duration) var(--glass-morph-ease),
+    --glass-bg-start var(--glass-morph-duration) var(--glass-morph-ease),
+    --glass-bg-mid var(--glass-morph-duration) var(--glass-morph-ease),
+    --glass-bg-end var(--glass-morph-duration) var(--glass-morph-ease),
+    --glass-hover-bg-start var(--glass-morph-duration) var(--glass-morph-ease),
+    --glass-hover-bg-mid var(--glass-morph-duration) var(--glass-morph-ease),
+    --glass-hover-bg-end var(--glass-morph-duration) var(--glass-morph-ease),
+    --glass-border-start var(--glass-morph-duration) var(--glass-morph-ease),
+    --glass-border-mid var(--glass-morph-duration) var(--glass-morph-ease),
+    --glass-border-end var(--glass-morph-duration) var(--glass-morph-ease),
+    --glass-pill-start var(--glass-morph-duration) var(--glass-morph-ease),
+    --glass-pill-end var(--glass-morph-duration) var(--glass-morph-ease);
 }
 
 div[data-accent-theme] {
@@ -66,33 +206,36 @@ div[data-accent-theme] {
 
 .glass-panel {
   background:
-    var(--glass-bg) padding-box,
-    var(--glass-border-image) border-box !important;
+    linear-gradient(135deg, var(--glass-bg-start) 0%, var(--glass-bg-mid) 48%, var(--glass-bg-end) 100%) padding-box,
+    linear-gradient(135deg, var(--glass-border-start) 0%, var(--glass-border-mid) 50%, var(--glass-border-end) 100%) border-box !important;
   backdrop-filter: blur(var(--glass-blur, 24px)) saturate(var(--glass-saturate, 240%)) !important;
   -webkit-backdrop-filter: blur(var(--glass-blur, 24px)) saturate(var(--glass-saturate, 240%)) !important;
   border: 1.5px solid transparent !important;
-  border-image: var(--glass-border-image) 1;
-  border-image-width: 0;
   box-shadow: 
-    0 16px 38px -8px var(--accent-glow, rgba(37, 99, 235, 0.16)),
+    0 calc(16px * var(--glass-ambient-opacity, 0.72)) calc(38px * var(--glass-ambient-opacity, 0.72)) -8px color-mix(in srgb, var(--accent-glow, rgba(37, 99, 235, 0.22)) calc(var(--glass-ambient-opacity, 0.72) * 105%), transparent),
     0 6px 16px -3px rgba(15, 23, 42, 0.05),
     0 0 0 1px rgba(255, 255, 255, 0.68),
     inset 0 2.5px 3px 0 var(--glass-specular-top, rgba(255, 255, 255, 1)),
     inset 0 -1.5px 3px 0 var(--glass-specular-bottom, rgba(59, 130, 246, 0.22)),
     inset 1.5px 0 2px 0 rgba(255, 255, 255, 0.75) !important;
+  transition:
+    backdrop-filter var(--glass-morph-duration) var(--glass-morph-ease),
+    -webkit-backdrop-filter var(--glass-morph-duration) var(--glass-morph-ease),
+    box-shadow var(--glass-morph-duration) var(--glass-morph-ease),
+    border-color var(--glass-morph-duration) var(--glass-morph-ease),
+    background-color var(--glass-morph-duration) var(--glass-morph-ease),
+    opacity var(--glass-morph-duration) var(--glass-morph-ease);
 }
 
 .glass-panel-interactive {
   --mouse-x: 50%;
   --mouse-y: 50%;
   background:
-    var(--glass-bg) padding-box,
-    var(--glass-border-image) border-box !important;
+    linear-gradient(135deg, var(--glass-bg-start) 0%, var(--glass-bg-mid) 48%, var(--glass-bg-end) 100%) padding-box,
+    linear-gradient(135deg, var(--glass-border-start) 0%, var(--glass-border-mid) 50%, var(--glass-border-end) 100%) border-box !important;
   backdrop-filter: blur(var(--glass-blur, 24px)) saturate(var(--glass-saturate, 240%)) !important;
   -webkit-backdrop-filter: blur(var(--glass-blur, 24px)) saturate(var(--glass-saturate, 240%)) !important;
   border: 1.5px solid transparent !important;
-  border-image: var(--glass-border-image) 1;
-  border-image-width: 0;
   /* 5-Layer Floating Depth Box-Shadow System modulated by --glass-ambient-opacity */
   box-shadow: 
     /* Layer 1: Tight near-field contact shadow */
@@ -107,8 +250,12 @@ div[data-accent-theme] {
     inset 0 -1.5px calc(4px * var(--glass-ambient-opacity, 0.72)) 0 color-mix(in srgb, var(--glass-specular-bottom, rgba(59, 130, 246, 0.28)) calc(var(--glass-ambient-opacity, 0.72) * 120%), transparent) !important;
   transition:
     transform 0.22s cubic-bezier(0.16, 1, 0.3, 1),
-    box-shadow 0.22s cubic-bezier(0.16, 1, 0.3, 1),
-    border-color 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+    backdrop-filter var(--glass-morph-duration) var(--glass-morph-ease),
+    -webkit-backdrop-filter var(--glass-morph-duration) var(--glass-morph-ease),
+    box-shadow var(--glass-morph-duration) var(--glass-morph-ease),
+    border-color var(--glass-morph-duration) var(--glass-morph-ease),
+    background-color var(--glass-morph-duration) var(--glass-morph-ease),
+    opacity var(--glass-morph-duration) var(--glass-morph-ease);
 }
 
 .glass-panel-interactive:hover {
@@ -119,14 +266,14 @@ div[data-accent-theme] {
       var(--accent-bg-subtle, rgba(59, 130, 246, 0.18)) 42%,
       transparent 80%
     ) padding-box,
-    var(--glass-hover-bg) padding-box,
+    linear-gradient(135deg, var(--glass-hover-bg-start) 0%, var(--glass-hover-bg-mid) 48%, var(--glass-hover-bg-end) 100%) padding-box,
     radial-gradient(
       220px circle at var(--mouse-x, 50%) var(--mouse-y, 50%),
       rgba(255, 255, 255, 1) 0%,
       var(--accent-glow, rgba(59, 130, 246, 0.65)) 48%,
       transparent 100%
     ) border-box,
-    var(--glass-border-image) border-box !important;
+    linear-gradient(135deg, var(--glass-border-start) 0%, var(--glass-border-mid) 50%, var(--glass-border-end) 100%) border-box !important;
   border-color: transparent !important;
   transform: translateY(-3px);
   /* Expanded 5-Layer Hover Elevation modulated by --glass-ambient-opacity */
@@ -156,7 +303,7 @@ div[data-accent-theme] {
 }
 
 .glass-pill {
-  background: var(--glass-pill-bg) !important;
+  background: linear-gradient(135deg, var(--glass-pill-start) 0%, var(--glass-pill-end) 100%) !important;
   backdrop-filter: blur(18px) saturate(210%) !important;
   -webkit-backdrop-filter: blur(18px) saturate(210%) !important;
   border: 1.5px solid rgba(255, 255, 255, 0.92) !important;
@@ -164,6 +311,11 @@ div[data-accent-theme] {
     0 4px 14px -2px var(--accent-bg-subtle, rgba(37, 99, 235, 0.12)),
     inset 0 1.5px 2px 0 rgba(255, 255, 255, 0.98),
     inset 0 -1px 1.5px 0 rgba(255, 255, 255, 0.5) !important;
+  transition:
+    backdrop-filter var(--glass-morph-duration) var(--glass-morph-ease),
+    -webkit-backdrop-filter var(--glass-morph-duration) var(--glass-morph-ease),
+    box-shadow var(--glass-morph-duration) var(--glass-morph-ease),
+    border-color var(--glass-morph-duration) var(--glass-morph-ease);
 }
 
 .glass-input {
@@ -247,19 +399,26 @@ div[data-accent-theme] {
 .animate-orb-1 {
   animation: floatOrb1 18s ease-in-out infinite;
   opacity: var(--glass-ambient-opacity, 0.85);
+  transition: opacity var(--glass-morph-duration) var(--glass-morph-ease);
 }
 
 .animate-orb-2 {
   animation: floatOrb2 22s ease-in-out infinite;
   opacity: var(--glass-ambient-opacity, 0.85);
+  transition: opacity var(--glass-morph-duration) var(--glass-morph-ease);
 }
 
 .animate-orb-3 {
   animation: floatOrb3 20s ease-in-out infinite;
   opacity: var(--glass-ambient-opacity, 0.85);
+  transition: opacity var(--glass-morph-duration) var(--glass-morph-ease);
 }
 
 @media (prefers-reduced-motion: reduce) {
+  :root {
+    --glass-morph-duration: 0.01ms;
+  }
+
   .animate-orb-1,
   .animate-orb-2,
   .animate-orb-3 {

@@ -136,44 +136,48 @@ const LiquidGlassLivePreviewCard: React.FC<LiquidGlassLivePreviewCardProps> = ({
   const liveCardStyle = useMemo<React.CSSProperties>(() => {
     const isMatte = preset.id === 'matte_frost';
     const isGloss = preset.id === 'high_gloss';
-    const surfaceBg = isElevated ? preset.cssVars['--glass-hover-bg'] : preset.cssVars['--glass-bg'];
+    const surfaceBg = isElevated
+      ? 'linear-gradient(135deg, var(--glass-hover-bg-start) 0%, var(--glass-hover-bg-mid) 48%, var(--glass-hover-bg-end) 100%)'
+      : 'linear-gradient(135deg, var(--glass-bg-start) 0%, var(--glass-bg-mid) 48%, var(--glass-bg-end) 100%)';
+    const borderGradient =
+      'linear-gradient(135deg, var(--glass-border-start) 0%, var(--glass-border-mid) 50%, var(--glass-border-end) 100%)';
     const spotlightOpacity = isGloss ? '0.80' : isMatte ? '0.42' : '0.68';
     const spotlightLayer = pointer.active
       ? `radial-gradient(240px circle at ${pointer.x}% ${pointer.y}%, rgba(255, 255, 255, ${spotlightOpacity}) 0%, ${accent.primaryHex}${
           isMatte ? '12' : '24'
-        } 45%, transparent 78%), `
+        } 45%, transparent 78%) padding-box, `
       : '';
+
+    const sharedOpticalStyle: React.CSSProperties = {
+      background: `${spotlightLayer}${surfaceBg} padding-box, ${borderGradient} border-box`,
+      backdropFilter: 'blur(var(--glass-blur, 24px)) saturate(var(--glass-saturate, 240%))',
+      WebkitBackdropFilter: 'blur(var(--glass-blur, 24px)) saturate(var(--glass-saturate, 240%))',
+      border: '1.5px solid transparent',
+      transition:
+        'backdrop-filter var(--glass-morph-duration, 520ms) var(--glass-morph-ease, cubic-bezier(0.22, 1, 0.36, 1)), -webkit-backdrop-filter var(--glass-morph-duration, 520ms) var(--glass-morph-ease, cubic-bezier(0.22, 1, 0.36, 1)), box-shadow var(--glass-morph-duration, 520ms) var(--glass-morph-ease, cubic-bezier(0.22, 1, 0.36, 1)), border-color var(--glass-morph-duration, 520ms) var(--glass-morph-ease, cubic-bezier(0.22, 1, 0.36, 1)), transform 320ms cubic-bezier(0.16, 1, 0.3, 1)',
+    };
 
     if (isMatte) {
       return {
-        background: `${spotlightLayer}${surfaceBg}`,
-        backdropFilter: `blur(${preset.cssVars['--glass-blur']}) saturate(${preset.cssVars['--glass-saturate']})`,
-        WebkitBackdropFilter: `blur(${preset.cssVars['--glass-blur']}) saturate(${preset.cssVars['--glass-saturate']})`,
-        border: `1.5px solid ${isElevated ? preset.cssVars['--glass-hover-border'] : preset.cssVars['--glass-border']}`,
+        ...sharedOpticalStyle,
         boxShadow: isElevated
-          ? '0 6px 18px -4px rgba(15, 23, 42, 0.09), 0 12px 24px -8px rgba(15, 23, 42, 0.06), inset 0 1.5px 2px rgba(255, 255, 255, 0.94), inset 0 -1px 2px rgba(255, 255, 255, 0.48)'
-          : '0 4px 12px -2px rgba(15, 23, 42, 0.05), 0 8px 18px -6px rgba(15, 23, 42, 0.04), inset 0 1.5px 2px rgba(255, 255, 255, 0.88), inset 0 -1px 2px rgba(255, 255, 255, 0.40)',
+          ? '0 4px 12px -2px rgba(15, 23, 42, 0.08), 0 12px 24px -8px rgba(15, 23, 42, 0.06), 0 16px 32px -12px rgba(15, 23, 42, 0.04), inset 0 1.5px 2px rgba(255, 255, 255, 0.94), inset 0 -1px 2px rgba(255, 255, 255, 0.48)'
+          : '0 2px 8px -2px rgba(15, 23, 42, 0.05), 0 8px 18px -6px rgba(15, 23, 42, 0.04), 0 12px 24px -10px rgba(15, 23, 42, 0.02), inset 0 1.5px 2px rgba(255, 255, 255, 0.88), inset 0 -1px 2px rgba(255, 255, 255, 0.40)',
       };
     }
 
     if (isGloss) {
       return {
-        background: `${spotlightLayer}${surfaceBg}`,
-        backdropFilter: `blur(${preset.cssVars['--glass-blur']}) saturate(${preset.cssVars['--glass-saturate']})`,
-        WebkitBackdropFilter: `blur(${preset.cssVars['--glass-blur']}) saturate(${preset.cssVars['--glass-saturate']})`,
-        border: `1.5px solid ${isElevated ? preset.cssVars['--glass-hover-border'] : preset.cssVars['--glass-border']}`,
+        ...sharedOpticalStyle,
         boxShadow: isElevated
-          ? `0 14px 32px -6px rgba(15, 23, 42, 0.15), 0 0 0 1px rgba(255, 255, 255, 1), 0 12px 28px -6px ${accent.primaryHex}38, inset 0 3px 3px rgba(255, 255, 255, 1), inset 0 -1.5px 2px rgba(255, 255, 255, 0.86)`
-          : '0 8px 22px -4px rgba(15, 23, 42, 0.10), 0 0 0 1px rgba(255, 255, 255, 0.95), inset 0 3px 3px rgba(255, 255, 255, 1), inset 0 -1.5px 2px rgba(255, 255, 255, 0.78)',
+          ? `0 0 0 1px rgba(255, 255, 255, 1), 0 14px 32px -6px rgba(15, 23, 42, 0.15), 0 12px 28px -6px ${accent.primaryHex}38, inset 0 3px 3px rgba(255, 255, 255, 1), inset 0 -1.5px 2px rgba(255, 255, 255, 0.86)`
+          : `0 0 0 1px rgba(255, 255, 255, 0.95), 0 8px 22px -4px rgba(15, 23, 42, 0.10), 0 8px 20px -8px ${accent.primaryHex}18, inset 0 3px 3px rgba(255, 255, 255, 1), inset 0 -1.5px 2px rgba(255, 255, 255, 0.78)`,
       };
     }
 
     // Deep Depth (default)
     return {
-      background: `${spotlightLayer}${surfaceBg} padding-box, ${preset.cssVars['--glass-border-image']} border-box`,
-      backdropFilter: `blur(${preset.cssVars['--glass-blur']}) saturate(${preset.cssVars['--glass-saturate']})`,
-      WebkitBackdropFilter: `blur(${preset.cssVars['--glass-blur']}) saturate(${preset.cssVars['--glass-saturate']})`,
-      border: '1.5px solid transparent',
+      ...sharedOpticalStyle,
       boxShadow: isElevated
         ? `0 4px 10px -2px rgba(15, 23, 42, 0.09), 0 18px 38px -6px rgba(15, 23, 42, 0.13), 0 28px 56px -8px ${accent.primaryHex}62, inset 0 3px 4px rgba(255, 255, 255, 1), inset 0 -2px 4px ${accent.secondaryHex}58`
         : `0 2px 6px -1px rgba(15, 23, 42, 0.06), 0 14px 28px -6px rgba(15, 23, 42, 0.09), 0 22px 44px -8px ${accent.primaryHex}48, inset 0 2.5px 3px rgba(255, 255, 255, 1), inset 0 -1.5px 3px ${accent.secondaryHex}44`,
@@ -1031,20 +1035,39 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
                       onMouseEnter={() => setOpenMaterialTooltip(preset.id)}
                       onMouseLeave={() => setOpenMaterialTooltip(prev => (prev === preset.id ? null : prev))}
                     >
-                      {/* Informative Visual Impact & Mobile Performance Tooltip */}
+                      {/* Informative Aesthetic Mood, Visual Impact & Mobile Performance Tooltip */}
                       {isTooltipOpen && (
                         <div
                           id={`material-tooltip-${preset.id}`}
                           role="tooltip"
-                          className={`absolute bottom-full mb-2.5 z-40 w-full sm:w-72 ${tooltipAlignClass} rounded-2xl bg-slate-900/95 text-slate-100 border border-white/15 shadow-2xl backdrop-blur-xl p-3.5 space-y-2.5 pointer-events-none`}
+                          className={`absolute bottom-full mb-2.5 z-40 w-full sm:w-80 ${tooltipAlignClass} rounded-2xl bg-slate-900/95 text-slate-100 border border-white/15 shadow-2xl backdrop-blur-xl p-3.5 space-y-2.5 pointer-events-none`}
                         >
                           <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
                             <span className="text-xs font-black text-white tracking-tight">
                               {preset.englishName} · {preset.name}
                             </span>
-                            <span className={`text-[10px] font-bold font-mono whitespace-nowrap ${ratingColorClass}`}>
+                            <span className={`text-[10px] font-bold font-mono whitespace-nowrap tabular-nums ${ratingColorClass}`}>
                               {preset.mobileTooltip.mobileRating}
                             </span>
+                          </div>
+
+                          {/* Featured Aesthetic Mood Block */}
+                          <div className="pb-2.5 border-b border-white/10 space-y-1">
+                            <div className="text-[10px] font-semibold tracking-wide text-slate-400">
+                              美学氛围 (Aesthetic Mood)
+                            </div>
+                            <div className="flex items-baseline flex-wrap gap-x-1.5 gap-y-0.5">
+                              <span className="text-xs font-bold text-white tracking-wide">
+                                {preset.mobileTooltip.moodTitle}
+                              </span>
+                              <span className="text-slate-500 text-xs" aria-hidden="true">·</span>
+                              <span className="text-xs font-semibold text-indigo-300">
+                                {preset.mobileTooltip.moodTitleZh}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-200 leading-relaxed">
+                              {preset.mobileTooltip.moodSummary}
+                            </p>
                           </div>
 
                           <div className="space-y-2 text-[11px] leading-relaxed">

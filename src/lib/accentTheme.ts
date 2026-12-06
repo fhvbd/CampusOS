@@ -296,6 +296,9 @@ export interface GlassPresetScheme {
     specularLabel: string;
   };
   mobileTooltip: {
+    moodTitle: string;
+    moodTitleZh: string;
+    moodSummary: string;
     visualImpact: string;
     performanceTradeoff: string;
     mobileRating: string;
@@ -308,15 +311,26 @@ export interface GlassPresetScheme {
   cssVars: {
     '--glass-bg': string;
     '--glass-hover-bg': string;
+    '--glass-bg-start': string;
+    '--glass-bg-mid': string;
+    '--glass-bg-end': string;
+    '--glass-hover-bg-start': string;
+    '--glass-hover-bg-mid': string;
+    '--glass-hover-bg-end': string;
     '--glass-blur': string;
     '--glass-saturate': string;
     '--glass-border': string;
     '--glass-hover-border': string;
     '--glass-border-image': string;
+    '--glass-border-start': string;
+    '--glass-border-mid': string;
+    '--glass-border-end': string;
     '--glass-specular-top': string;
     '--glass-specular-bottom': string;
     '--glass-ambient-opacity': string;
     '--glass-pill-bg': string;
+    '--glass-pill-start': string;
+    '--glass-pill-end': string;
   };
 }
 
@@ -341,6 +355,9 @@ export const GLASS_PRESETS: Record<PrimaryGlassPresetKey, GlassPresetScheme> = {
       specularLabel: 'Satin Soft',
     },
     mobileTooltip: {
+      moodTitle: 'Modern Minimalist',
+      moodTitleZh: '现代极简',
+      moodSummary: '静谧克制、如纸面般温润柔和的极简工作台氛围，减少视觉干扰，让你更自然地沉浸在阅读与日程规划中。',
       visualImpact: '32px 深度柔焦配合低眩光缎面漫射，有效过滤底层色彩干扰，显著提升手机小屏的文字清晰度与阅读舒适度。',
       performanceTradeoff: '大半径 backdrop-filter(32px) 在移动端快速滚动时会增加 GPU 像素采样带宽，续航与发热略高于 High Gloss。',
       mobileRating: '移动端负载：中等',
@@ -355,17 +372,28 @@ export const GLASS_PRESETS: Record<PrimaryGlassPresetKey, GlassPresetScheme> = {
         'linear-gradient(135deg, rgba(255, 255, 255, 0.84) 0%, rgba(255, 255, 255, 0.68) 55%, rgba(255, 255, 255, 0.78) 100%)',
       '--glass-hover-bg':
         'linear-gradient(135deg, rgba(255, 255, 255, 0.92) 0%, rgba(255, 255, 255, 0.78) 55%, rgba(255, 255, 255, 0.86) 100%)',
+      '--glass-bg-start': 'rgba(255, 255, 255, 0.84)',
+      '--glass-bg-mid': 'rgba(255, 255, 255, 0.68)',
+      '--glass-bg-end': 'rgba(255, 255, 255, 0.78)',
+      '--glass-hover-bg-start': 'rgba(255, 255, 255, 0.92)',
+      '--glass-hover-bg-mid': 'rgba(255, 255, 255, 0.78)',
+      '--glass-hover-bg-end': 'rgba(255, 255, 255, 0.86)',
       '--glass-blur': '32px',
       '--glass-saturate': '180%',
       '--glass-border': 'rgba(255, 255, 255, 0.90)',
       '--glass-hover-border': 'rgba(255, 255, 255, 0.98)',
       '--glass-border-image':
         'linear-gradient(135deg, rgba(255, 255, 255, 0.94) 0%, rgba(226, 232, 240, 0.75) 50%, var(--accent-border, rgba(99, 102, 241, 0.32)) 100%)',
+      '--glass-border-start': 'rgba(255, 255, 255, 0.94)',
+      '--glass-border-mid': 'rgba(226, 232, 240, 0.75)',
+      '--glass-border-end': 'var(--accent-border, rgba(99, 102, 241, 0.32))',
       '--glass-specular-top': 'rgba(255, 255, 255, 0.92)',
       '--glass-specular-bottom': 'rgba(255, 255, 255, 0.45)',
       '--glass-ambient-opacity': '0.52',
       '--glass-pill-bg':
         'linear-gradient(135deg, rgba(255, 255, 255, 0.84) 0%, rgba(255, 255, 255, 0.68) 100%)',
+      '--glass-pill-start': 'rgba(255, 255, 255, 0.84)',
+      '--glass-pill-end': 'rgba(255, 255, 255, 0.68)',
     },
   },
   high_gloss: {
@@ -382,6 +410,9 @@ export const GLASS_PRESETS: Record<PrimaryGlassPresetKey, GlassPresetScheme> = {
       specularLabel: 'Crisp Mirror',
     },
     mobileTooltip: {
+      moodTitle: 'Crisp Studio',
+      moodTitleZh: '清透工作室',
+      moodSummary: '明亮利落、充满呼吸感的清透工作室风格，晶莹水滴折射搭配轻快跟手的响应，让日常高频操作显得清爽干练。',
       visualImpact: '18px 高透水滴质感与锐利白钻镜面切边，底层极光色彩透射通透、界面轻盈利落。',
       performanceTradeoff: '较小模糊半径搭配轻量阴影层，移动浏览器合成耗时最短、滚动帧率最稳且最省电，推荐手机端首选。',
       mobileRating: '移动端负载：低（推荐）',
@@ -396,17 +427,28 @@ export const GLASS_PRESETS: Record<PrimaryGlassPresetKey, GlassPresetScheme> = {
         'linear-gradient(135deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0.40) 48%, rgba(255, 255, 255, 0.64) 100%)',
       '--glass-hover-bg':
         'linear-gradient(135deg, rgba(255, 255, 255, 0.88) 0%, rgba(255, 255, 255, 0.54) 48%, rgba(255, 255, 255, 0.78) 100%)',
+      '--glass-bg-start': 'rgba(255, 255, 255, 0.72)',
+      '--glass-bg-mid': 'rgba(255, 255, 255, 0.40)',
+      '--glass-bg-end': 'rgba(255, 255, 255, 0.64)',
+      '--glass-hover-bg-start': 'rgba(255, 255, 255, 0.88)',
+      '--glass-hover-bg-mid': 'rgba(255, 255, 255, 0.54)',
+      '--glass-hover-bg-end': 'rgba(255, 255, 255, 0.78)',
       '--glass-blur': '18px',
       '--glass-saturate': '235%',
       '--glass-border': 'rgba(255, 255, 255, 0.98)',
       '--glass-hover-border': 'rgba(255, 255, 255, 1)',
       '--glass-border-image':
         'linear-gradient(135deg, rgba(255, 255, 255, 1) 0%, var(--accent-border, rgba(59, 130, 246, 0.62)) 45%, rgba(255, 255, 255, 0.96) 100%)',
+      '--glass-border-start': 'rgba(255, 255, 255, 1)',
+      '--glass-border-mid': 'var(--accent-border, rgba(59, 130, 246, 0.62))',
+      '--glass-border-end': 'rgba(255, 255, 255, 0.96)',
       '--glass-specular-top': 'rgba(255, 255, 255, 1)',
       '--glass-specular-bottom': 'rgba(255, 255, 255, 0.72)',
       '--glass-ambient-opacity': '0.68',
       '--glass-pill-bg':
         'linear-gradient(135deg, rgba(255, 255, 255, 0.76) 0%, rgba(255, 255, 255, 0.50) 100%)',
+      '--glass-pill-start': 'rgba(255, 255, 255, 0.76)',
+      '--glass-pill-end': 'rgba(255, 255, 255, 0.50)',
     },
   },
   deep_depth: {
@@ -423,6 +465,9 @@ export const GLASS_PRESETS: Record<PrimaryGlassPresetKey, GlassPresetScheme> = {
       specularLabel: '5-Layer Prism',
     },
     mobileTooltip: {
+      moodTitle: 'Vibrant Executive',
+      moodTitleZh: '立体旗舰质感',
+      moodSummary: '层次鲜明、自带空间浮空张力的旗舰指挥台气场，以立体景深与流动色散光晕突出核心信息，带来更具仪式感的掌控体验。',
       visualImpact: '五层悬浮阴影、主题色衍射光环与 24px 棱镜折射叠加，呈现最强的 Liquid Glass 2.0 空间立体浮空层次。',
       performanceTradeoff: '多重 box-shadow 与 color-mix 实时模糊在移动端 GPU 合成开销较高，老旧机型快速滚动时可能出现轻微掉帧或耗电增加。',
       mobileRating: '移动端负载：中高',
@@ -437,17 +482,28 @@ export const GLASS_PRESETS: Record<PrimaryGlassPresetKey, GlassPresetScheme> = {
         'linear-gradient(135deg, rgba(255, 255, 255, 0.76) 0%, rgba(255, 255, 255, 0.48) 45%, var(--accent-bg-subtle, rgba(59, 130, 246, 0.12)) 100%)',
       '--glass-hover-bg':
         'linear-gradient(135deg, rgba(255, 255, 255, 0.90) 0%, rgba(255, 255, 255, 0.62) 45%, var(--accent-bg-subtle, rgba(59, 130, 246, 0.16)) 100%)',
+      '--glass-bg-start': 'rgba(255, 255, 255, 0.76)',
+      '--glass-bg-mid': 'rgba(255, 255, 255, 0.48)',
+      '--glass-bg-end': 'var(--accent-bg-subtle, rgba(59, 130, 246, 0.12))',
+      '--glass-hover-bg-start': 'rgba(255, 255, 255, 0.90)',
+      '--glass-hover-bg-mid': 'rgba(255, 255, 255, 0.62)',
+      '--glass-hover-bg-end': 'var(--accent-bg-subtle, rgba(59, 130, 246, 0.16))',
       '--glass-blur': '24px',
       '--glass-saturate': '240%',
       '--glass-border': 'rgba(255, 255, 255, 0.95)',
       '--glass-hover-border': 'rgba(255, 255, 255, 1)',
       '--glass-border-image':
         'linear-gradient(135deg, rgba(255, 255, 255, 0.98) 0%, var(--accent-border, rgba(99, 102, 241, 0.52)) 48%, rgba(56, 189, 248, 0.44) 78%, rgba(255, 255, 255, 0.92) 100%)',
+      '--glass-border-start': 'rgba(255, 255, 255, 0.98)',
+      '--glass-border-mid': 'var(--accent-border, rgba(99, 102, 241, 0.52))',
+      '--glass-border-end': 'rgba(56, 189, 248, 0.44)',
       '--glass-specular-top': 'rgba(255, 255, 255, 1)',
       '--glass-specular-bottom': 'var(--accent-glow, rgba(59, 130, 246, 0.28))',
       '--glass-ambient-opacity': '0.72',
       '--glass-pill-bg':
         'linear-gradient(135deg, rgba(255, 255, 255, 0.78) 0%, rgba(255, 255, 255, 0.54) 100%)',
+      '--glass-pill-start': 'rgba(255, 255, 255, 0.78)',
+      '--glass-pill-end': 'rgba(255, 255, 255, 0.54)',
     },
   },
 };
