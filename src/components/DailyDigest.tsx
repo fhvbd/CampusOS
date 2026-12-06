@@ -1,3 +1,4 @@
+import { campusDate, campusDeadlineTimestamp, campusTime, campusWeekday, isCampusDueToday, normalizeCampusDeadline } from '../lib/campusClock';
 import React, { useState, useMemo, useEffect } from 'react';
 import { 
   Sun, 
@@ -56,17 +57,6 @@ function parseTimeToMinutes(tStr: string): number {
 }
 
 // Deadline parsing helper
-function parseDeadlineToDate(dlStr: string): Date | null {
-  if (!dlStr) return null;
-  try {
-    const formatted = dlStr.includes('T') ? dlStr : dlStr.replace(' ', 'T');
-    const d = new Date(formatted);
-    return isNaN(d.getTime()) ? null : d;
-  } catch {
-    return null;
-  }
-}
-
 export const DailyDigest: React.FC<DailyDigestProps> = ({
   user,
   settings,
@@ -86,6 +76,12 @@ export const DailyDigest: React.FC<DailyDigestProps> = ({
   const [notifPermission, setNotifPermission] = useState<NotificationPermission>(
     NotificationManager.getPermission()
   );
+  const [now, setNow] = useState(Date.now);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // Browser notification trigger for 'urgent' notices when NOT in Focus Mode
   useEffect(() => {
@@ -122,9 +118,10 @@ export const DailyDigest: React.FC<DailyDigestProps> = ({
     }
   };
 
-  const now = new Date();
-  const dayOfWeek = now.getDay() === 0 ? 7 : now.getDay();
-  const currentMinutes = now.getHours() * 60 + now.getMinutes();
+  const instant = new Date(now);
+  const todayDateStr = campusDate(instant);
+  const dayOfWeek = campusWeekday(todayDateStr);
+  const currentMinutes = parseTimeToMinutes(campusTime(instant));
 
   // 1. Sort Today's Courses by proximity to current time
   const todayCourses = useMemo(() => {
@@ -207,8 +204,8 @@ export const DailyDigest: React.FC<DailyDigestProps> = ({
     const uncompleted = tasks.filter(t => !t.is_completed);
 
     return uncompleted.map(task => {
-      const dlDate = parseDeadlineToDate(task.deadline);
-      if (!dlDate) {
+      const deadline = campusDeadlineTimestamp(task.deadline);
+      if (deadline === null) {
         return {
           task,
           isOverdue: false,
@@ -222,15 +219,13 @@ export const DailyDigest: React.FC<DailyDigestProps> = ({
         };
       }
 
-      const diffMs = dlDate.getTime() - now.getTime();
+      const diffMs = deadline - now;
       const isPast = diffMs < 0;
       const absDiff = Math.abs(diffMs);
       const diffHours = Math.floor(absDiff / (1000 * 60 * 60));
       const diffDays = Math.floor(diffHours / 24);
 
-      const isSameCalendarDay = dlDate.getFullYear() === now.getFullYear() &&
-                                dlDate.getMonth() === now.getMonth() &&
-                                dlDate.getDate() === now.getDate();
+      const isSameCalendarDay = isCampusDueToday(task.deadline, todayDateStr);
 
       if (isPast) {
         const overdueText = diffDays >= 1 ? `已逾期 ${diffDays}天` : `已逾期 ${Math.max(1, diffHours)}小时`;
@@ -248,7 +243,7 @@ export const DailyDigest: React.FC<DailyDigestProps> = ({
         };
       }
 
-      if (isSameCalendarDay || diffHours <= 18) {
+      if (isSameCalendarDay) {
         const hoursLeft = Math.max(1, diffHours);
         const todayText = `今日到期 · 剩 ${hoursLeft}小时`;
         return {
@@ -261,7 +256,7 @@ export const DailyDigest: React.FC<DailyDigestProps> = ({
           // Tier 1: due today / soon
           urgencyScore: 1000 + (task.priority === 'high' ? 0 : 100) + hoursLeft,
           timeText: `剩 ${hoursLeft}小时`,
-          timeDesc: `今日 ${task.deadline.includes(' ') ? task.deadline.split(' ')[1] : ''} 截止`,
+          timeDesc: `今日 ${normalizeCampusDeadline(task.deadline)?.split(' ')[1] ?? '当天'} 截止`,
         };
       }
 
@@ -279,23 +274,14 @@ export const DailyDigest: React.FC<DailyDigestProps> = ({
         timeDesc: `截止于 ${task.deadline.split(' ')[0]}`,
       };
     }).sort((a, b) => a.urgencyScore - b.urgencyScore);
-  }, [tasks, now]);
+  }, [tasks, now, todayDateStr]);
 
   // Overdue count and today due count
   const overdueCount = taskProximityList.filter(item => item.isOverdue).length;
   const todayDueCount = taskProximityList.filter(item => item.isToday && !item.isOverdue).length;
 
   // 4. Calculate Today's Productivity Progress
-  const todayDateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-  
-  const todayTargetTasks = useMemo(() => {
-    const specificToday = tasks.filter(t => {
-      if (!t.deadline) return false;
-      const datePart = t.deadline.split(' ')[0];
-      return datePart === todayDateStr || datePart === '2026-08-31' || datePart === '2026-09-01';
-    });
-    return specificToday.length > 0 ? specificToday : tasks;
-  }, [tasks, todayDateStr]);
+  const todayTargetTasks = tasks.filter(task => isCampusDueToday(task.deadline, todayDateStr));
 
   const completedTodayTasksCount = useMemo(() => {
     return todayTargetTasks.filter(t => t.is_completed).length;
@@ -337,7 +323,7 @@ export const DailyDigest: React.FC<DailyDigestProps> = ({
   }, [isFocusMode, notices, urgentUnreadNotices, allUrgentNotices]);
 
   // Determine time-of-day greeting
-  const hour = now.getHours();
+  const hour = Math.floor(currentMinutes / 60);
   let greetingTimeText = '早上好';
   let greetingSubText = isFocusMode
     ? '🎯 专注自习模式已激活：已静音非紧急广播，隐匿次要学术通告，全力聚焦眼前学习'
@@ -377,7 +363,7 @@ export const DailyDigest: React.FC<DailyDigestProps> = ({
                 晨间速览 · 按时间临近度排序
               </span>
               <span className="text-xs font-mono font-bold text-slate-400">
-                {now.getFullYear()}年{now.getMonth() + 1}月{now.getDate()}日 {getFullDayName(dayOfWeek)}
+                {todayDateStr.replace(/^(\d+)-(\d+)-(\d+)$/, '$1年$2月$3日')} {getFullDayName(dayOfWeek)}
               </span>
             </div>
             <h2 className="text-lg sm:text-xl font-black text-slate-900 mt-0.5">
@@ -699,7 +685,7 @@ export const DailyDigest: React.FC<DailyDigestProps> = ({
                 </div>
 
                 <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
-                  <span className="text-slate-400">第 {settings.current_week} 周 · 即刻上课优先置顶</span>
+                  <span className="text-slate-400">{settings.current_week ? "第 " + settings.current_week + " 周 · 即刻上课优先置顶" : "未开学"}</span>
                   <button
                     onClick={() => onNavigateTab('schedule')}
                     className="font-bold text-blue-600 hover:text-blue-700 flex items-center gap-0.5 cursor-pointer"

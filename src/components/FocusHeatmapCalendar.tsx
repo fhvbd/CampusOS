@@ -1,3 +1,4 @@
+import { campusCalendarDate } from '../lib/campusClock';
 import React, { useState, useMemo } from 'react';
 import {
   Calendar,
@@ -116,14 +117,14 @@ const LEVEL_META: Record<
 };
 
 function formatDateKey(d: Date): string {
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
+  const year = d.getUTCFullYear();
+  const month = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
 }
 
 function getMondayIndex(d: Date): number {
-  const jsDay = d.getDay(); // 0 = Sun, 1 = Mon ... 6 = Sat
+  const jsDay = d.getUTCDay(); // 0 = Sun, 1 = Mon ... 6 = Sat
   return jsDay === 0 ? 6 : jsDay - 1;
 }
 
@@ -202,14 +203,14 @@ export const FocusHeatmapCalendar: React.FC<FocusHeatmapCalendarProps> = ({
 
   // Build Monday-Sunday aligned calendar weeks
   const { weeksGrid, allCells, todayDateStr } = useMemo(() => {
-    const now = new Date();
+    const now = campusCalendarDate();
     const todayStr = formatDateKey(now);
-    const currentMonth = now.getMonth();
+    const currentMonth = now.getUTCMonth();
 
     // Find the Sunday of the current week so the grid ends cleanly on Sunday
     const todayMondayIdx = getMondayIndex(now);
     const endOfCurrentWeek = new Date(now);
-    endOfCurrentWeek.setDate(now.getDate() + (6 - todayMondayIdx));
+    endOfCurrentWeek.setUTCDate(now.getUTCDate() + (6 - todayMondayIdx));
 
     let numWeeks = 8;
     if (rangeMode === '12weeks') numWeeks = 12;
@@ -217,18 +218,18 @@ export const FocusHeatmapCalendar: React.FC<FocusHeatmapCalendarProps> = ({
 
     const totalDays = numWeeks * 7;
     const startDate = new Date(endOfCurrentWeek);
-    startDate.setDate(endOfCurrentWeek.getDate() - (totalDays - 1));
+    startDate.setUTCDate(endOfCurrentWeek.getUTCDate() - (totalDays - 1));
 
     const cells: HeatmapDayCell[] = [];
 
     for (let i = 0; i < totalDays; i++) {
       const d = new Date(startDate);
-      d.setDate(startDate.getDate() + i);
+      d.setUTCDate(startDate.getUTCDate() + i);
       const dateStr = formatDateKey(d);
       const weekdayIndex = getMondayIndex(d);
       const weekdayName = WEEKDAY_NAMES[weekdayIndex];
-      const dayOfMonth = d.getDate();
-      const monthLabel = `${d.getMonth() + 1}月`;
+      const dayOfMonth = d.getUTCDate();
+      const monthLabel = `${d.getUTCMonth() + 1}月`;
       const isFuture = d.getTime() > now.getTime() && dateStr !== todayStr;
 
       const realSessions = recordsByDate[dateStr] || [];
@@ -278,7 +279,7 @@ export const FocusHeatmapCalendar: React.FC<FocusHeatmapCalendarProps> = ({
         level,
         sessions,
         isToday: dateStr === todayStr,
-        isCurrentMonth: d.getMonth() === currentMonth,
+        isCurrentMonth: d.getUTCMonth() === currentMonth,
       });
     }
 
@@ -290,7 +291,7 @@ export const FocusHeatmapCalendar: React.FC<FocusHeatmapCalendarProps> = ({
     return {
       weeksGrid: weeks,
       allCells: cells.filter(c => {
-        const cellDate = new Date(c.dateStr + 'T00:00:00');
+        const cellDate = new Date(c.dateStr + 'T00:00:00Z');
         return cellDate.getTime() <= now.getTime() || c.isToday;
       }),
       todayDateStr: todayStr,

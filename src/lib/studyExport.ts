@@ -1,3 +1,4 @@
+import { addCampusDays, campusDate, campusDeadlineDate, normalizeCampusDeadline, utcDate } from './campusClock';
 import { jsPDF } from 'jspdf';
 import { UserProfile, Task } from '../types';
 import { PomodoroHistoryService, PomodoroHistoryRecord, getRecordEfficiencyScore, getEfficiencyRating } from '../services/pomodoroHistory';
@@ -34,23 +35,15 @@ export function getAggregatedStudyData(
   tasks: Task[] = [],
   range: '7days' | '30days' | 'all' = '30days'
 ): { items: StudyExportItem[]; summary: StudyExportSummary } {
-  const now = new Date();
-  const cutoff = new Date();
-  if (range === '7days') {
-    cutoff.setDate(now.getDate() - 7);
-  } else if (range === '30days') {
-    cutoff.setDate(now.getDate() - 30);
-  } else {
-    cutoff.setFullYear(2020, 0, 1);
-  }
+  const today = campusDate();
+  const cutoff = range === '7days' ? addCampusDays(today, -7) : range === '30days' ? addCampusDays(today, -30) : null;
 
   const rawHistory: PomodoroHistoryRecord[] = PomodoroHistoryService.getHistory();
   const items: StudyExportItem[] = [];
 
   // 1. Process Pomodoro focus history sessions
   for (const rec of rawHistory) {
-    const recDate = new Date(rec.date);
-    if (range !== 'all' && recDate < cutoff) continue;
+    if (cutoff && rec.date < cutoff) continue;
 
     const effScore = getRecordEfficiencyScore(rec);
     const rating = getEfficiencyRating(effScore);
@@ -75,9 +68,8 @@ export function getAggregatedStudyData(
   // 2. Process completed tasks that may not have pomodoro sessions
   for (const task of tasks) {
     if (!task.is_completed) continue;
-    const taskDateStr = task.deadline?.slice(0, 10) || new Date().toISOString().slice(0, 10);
-    const taskDate = new Date(taskDateStr);
-    if (range !== 'all' && taskDate < cutoff) continue;
+    const taskDateStr = campusDeadlineDate(task.deadline) ?? campusDeadlineDate(task.created_at) ?? today;
+    if (cutoff && taskDateStr < cutoff) continue;
 
     // Check if task is already mentioned in pomodoro completedTasks to avoid double-counting
     const alreadyIncluded = items.some(it => 
@@ -91,7 +83,7 @@ export function getAggregatedStudyData(
       items.push({
         id: `task_${task.id}`,
         date: taskDateStr,
-        time: task.deadline?.slice(11, 16) || '18:00',
+        time: normalizeCampusDeadline(task.deadline)?.slice(11, 16) || '23:59',
         subject: task.course_name ? `[${task.course_name}] ${task.title}` : task.title,
         durationMinutes: estimatedMins,
         xpEarned: taskXp,
@@ -187,7 +179,7 @@ export function exportStudyDataToCsv(
     `# CampusOS 智能校园操作系统 - 学业自习专注与待办完成度归档`,
     `# 导出学生: ${user?.username || '学生'} (学号: ${user?.student_id || '-'}) | 统计区间: ${summary.dateRangeLabel}`,
     `# 累计专注时长: ${summary.totalFocusMinutes} 分钟 (${summary.totalFocusHours} 小时) | 累计XP: +${summary.totalXpGains} XP | 攻坚待办: ${summary.completedTasksCount} 项 | 平均心流评分: ${summary.averageEfficiency} 分`,
-    `# 导出时间: ${new Date().toLocaleString('zh-CN')}`,
+    `# 导出时间: ${new Date().toISOString()}`,
     ''
   ].join('\r\n');
 
@@ -198,7 +190,7 @@ export function exportStudyDataToCsv(
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  const dateStr = utcDate(new Date()).replace(/-/g, '');
   a.download = `${filenamePrefix}_${dateStr}.csv`;
   document.body.appendChild(a);
   a.click();
@@ -280,7 +272,7 @@ export async function exportStudyDataToPdf(
   ctx.fillStyle = '#475569';
   ctx.font = 'bold 16px "PingFang SC", "Microsoft YaHei", sans-serif';
   ctx.textAlign = 'center';
-  const exportDate = new Date().toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' });
+  const exportDate = utcDate(new Date());
   ctx.fillText(`归档生成日期：${exportDate}`, width - 265, 108);
 
   // 3. Student Profile Info Strip
@@ -497,6 +489,6 @@ export async function exportStudyDataToPdf(
   // A4 dimensions: 210 x 297 mm
   pdf.addImage(imgData, 'PNG', 0, 0, 210, 297);
 
-  const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  const dateStr = utcDate(new Date()).replace(/-/g, '');
   pdf.save(`${filenamePrefix}_${dateStr}.pdf`);
 }

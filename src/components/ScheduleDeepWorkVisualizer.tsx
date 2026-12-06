@@ -1,3 +1,4 @@
+import { campusDate, addCampusDays, campusWeekday } from '../lib/campusClock';
 import React, { useState, useMemo, useEffect } from 'react';
 import {
   ResponsiveContainer,
@@ -174,8 +175,7 @@ export const ScheduleDeepWorkVisualizer: React.FC<ScheduleDeepWorkVisualizerProp
   onSelectTask,
 }) => {
   const todayWeekday = useMemo(() => {
-    const d = new Date().getDay();
-    return d === 0 ? 7 : d;
+    return campusWeekday();
   }, []);
 
   const [activeDay, setActiveDay] = useState<number>(selectedDay || todayWeekday);
@@ -370,12 +370,10 @@ export const ScheduleDeepWorkVisualizer: React.FC<ScheduleDeepWorkVisualizerProp
 
   // Compute date string for activeDay in the current week
   const getTargetDateString = (dayOfWeek: number): string => {
-    const now = new Date();
-    const currentDay = now.getDay() === 0 ? 7 : now.getDay();
+    const today = campusDate();
+    const currentDay = campusWeekday(today);
     const diff = dayOfWeek - currentDay;
-    const target = new Date(now);
-    target.setDate(now.getDate() + diff);
-    return target.toISOString().split('T')[0];
+    return addCampusDays(today, diff);
   };
 
   // Action 1: One-click add recommended block as a scheduled Task
@@ -390,7 +388,7 @@ export const ScheduleDeepWorkVisualizer: React.FC<ScheduleDeepWorkVisualizerProp
       priority: block.energyScore >= 90 ? 'high' : 'medium',
       deadline: `${dateStr} ${block.workEnd}`,
       is_completed: false,
-      created_at: new Date().toISOString().split('T')[0],
+      created_at: campusDate(),
       focus_reminder_enabled: true,
     };
 

@@ -1,3 +1,4 @@
+import { utcDate, campusCalendarDate } from '../lib/campusClock';
 import React, { useState, useMemo } from 'react';
 import { 
   Calendar, 
@@ -49,7 +50,7 @@ export const FocusConsistencyHeatmap: React.FC<FocusConsistencyHeatmapProps> = (
 
   // Generate 30 days data ending today
   const heatmapDays = useMemo(() => {
-    const now = new Date();
+    const now = campusCalendarDate();
     const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
     
     // Group existing records by date
@@ -64,7 +65,7 @@ export const FocusConsistencyHeatmap: React.FC<FocusConsistencyHeatmapProps> = (
     // Check today's minutes from pomodoro stats storage if any
     let todayStorageMinutes = 0;
     try {
-      const todayStr = now.toISOString().split('T')[0];
+      const todayStr = utcDate(now);
       const raw = localStorage.getItem('campus_os_pomodoro_stats_v2');
       if (raw) {
         const parsed = JSON.parse(raw);
@@ -79,11 +80,11 @@ export const FocusConsistencyHeatmap: React.FC<FocusConsistencyHeatmapProps> = (
     // Past 30 days: from 29 days ago up to today
     for (let i = 29; i >= 0; i--) {
       const d = new Date(now);
-      d.setDate(now.getDate() - i);
-      const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      const monthDay = `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
-      const dayNum = d.getDate();
-      const dayOfWeekIndex = d.getDay();
+      d.setUTCDate(now.getUTCDate() - i);
+      const dateStr = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+      const monthDay = `${String(d.getUTCMonth() + 1).padStart(2, '0')}/${String(d.getUTCDate()).padStart(2, '0')}`;
+      const dayNum = d.getUTCDate();
+      const dayOfWeekIndex = d.getUTCDay();
       const dayOfWeek = weekdays[dayOfWeekIndex];
       const isToday = i === 0;
 

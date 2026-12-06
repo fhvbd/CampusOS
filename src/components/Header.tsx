@@ -1,3 +1,4 @@
+import { campusDate, campusTime, campusWeekday } from '../lib/campusClock';
 import React, { useState, useEffect } from 'react';
 import { 
   GraduationCap, 
@@ -23,7 +24,6 @@ interface HeaderProps {
   settings: AppSettings;
   unreadNoticeCount: number;
   pendingTaskCount: number;
-  onRefreshSync: () => void;
   onOpenSearch: () => void;
   onOpenCommandPalette?: () => void;
   onOpenPwaModal?: () => void;
@@ -38,7 +38,6 @@ export const Header: React.FC<HeaderProps> = ({
   settings,
   unreadNoticeCount,
   pendingTaskCount,
-  onRefreshSync,
   onOpenSearch,
   onOpenCommandPalette,
   onOpenPwaModal,
@@ -48,30 +47,19 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleFocusMode,
 }) => {
   const [timeStr, setTimeStr] = useState<string>('');
-  const [isSyncing, setIsSyncing] = useState(false);
 
   useEffect(() => {
     const updateTime = () => {
-      const now = new Date();
-      const hours = now.getHours().toString().padStart(2, '0');
-      const minutes = now.getMinutes().toString().padStart(2, '0');
-      const seconds = now.getSeconds().toString().padStart(2, '0');
-      setTimeStr(`${hours}:${minutes}:${seconds}`);
+      setTimeStr(campusTime(new Date(), true));
     };
     updateTime();
     const interval = setInterval(updateTime, 1000);
     return () => clearInterval(interval);
   }, []);
 
-  const handleSync = () => {
-    setIsSyncing(true);
-    onRefreshSync();
-    setTimeout(() => setIsSyncing(false), 1000);
-  };
-
-  const today = new Date();
-  const dayOfWeek = today.getDay() === 0 ? 7 : today.getDay();
-  const dateFormatted = `${today.getFullYear()}年${today.getMonth() + 1}月${today.getDate()}日`;
+  const today = campusDate();
+  const dayOfWeek = campusWeekday(today);
+  const dateFormatted = today.replace(/^(\d+)-(\d+)-(\d+)$/, '$1年$2月$3日');
   const levelInfo = calculateLevelInfo(user.xp ?? 220);
 
   return (
@@ -102,7 +90,7 @@ export const Header: React.FC<HeaderProps> = ({
         <div className="hidden md:flex items-center gap-3.5 glass-pill rounded-full px-4 py-1.5 text-xs text-slate-700 shadow-xs">
           <div className="flex items-center gap-1.5 font-bold text-blue-700">
             <Calendar className="h-3.5 w-3.5 text-blue-600" />
-            <span>第 {settings.current_week} 周</span>
+            <span>{settings.current_week ? "第 " + settings.current_week + " 周" : "未开学"}</span>
             <span className="text-slate-300 font-normal">|</span>
             <span>{getFullDayName(dayOfWeek)}</span>
           </div>
@@ -188,13 +176,7 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           )}
 
-          {/* Real-time Campus API Cloud-Sync Status Indicator & Trigger (Liquid Glass with Last Synced Tooltip) */}
-          <CloudSyncStatusIndicator
-            user={user}
-            settings={settings}
-            isSyncing={isSyncing}
-            onRefreshSync={handleSync}
-          />
+          <CloudSyncStatusIndicator />
 
           {/* Notifications Trigger (Liquid Glass) */}
           <button

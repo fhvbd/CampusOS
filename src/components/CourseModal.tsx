@@ -22,15 +22,16 @@ interface CourseModalProps {
   onDelete?: (courseId: string) => void;
 }
 
-export const CourseModal: React.FC<CourseModalProps> = ({
+export const CourseModal: React.FC<CourseModalProps> = ({ isOpen, ...props }) => (
+  isOpen ? <CourseModalContent key={props.course ? 'course:' + props.course.id : 'new'} {...props} /> : null
+);
+
+const CourseModalContent: React.FC<Omit<CourseModalProps, 'isOpen'>> = ({
   course,
-  isOpen,
   onClose,
   onSave,
   onDelete,
 }) => {
-  if (!isOpen) return null;
-
   const isNew = !course;
 
   const [formData, setFormData] = useState<Partial<Course>>(

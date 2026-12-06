@@ -117,6 +117,7 @@ export interface Task {
   recurrence_pattern?: RecurrenceFrequency; // 'daily' | 'weekly' | 'monthly'
   recurrence_interval?: number; // e.g. 1
   recurrence_days_of_week?: number[]; // [1, 2, 3, 4, 5] for Mon-Fri
+  recurrence_month_day?: number;
   parent_recurring_id?: string;
   recurrence_streak?: number;
   // Weekly Goal flag

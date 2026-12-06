@@ -1,3 +1,4 @@
+import { campusDeadlineDate, campusDeadlineTimestamp } from './campusClock';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 
@@ -6,19 +7,14 @@ export function cn(...inputs: ClassValue[]) {
 }
 
 export function formatDate(dateString: string): string {
-  if (!dateString) return '';
-  const date = new Date(dateString);
-  if (isNaN(date.getTime())) return dateString;
-  const month = (date.getMonth() + 1).toString().padStart(2, '0');
-  const day = date.getDate().toString().padStart(2, '0');
-  return `${date.getFullYear()}-${month}-${day}`;
+  return campusDeadlineDate(dateString) ?? dateString;
 }
 
 export function formatTimeAgo(dateString: string): string {
   if (!dateString) return '';
-  const date = new Date(dateString);
-  const now = new Date();
-  const diffMs = now.getTime() - date.getTime();
+  const timestamp = campusDeadlineTimestamp(/^[\d-]{10}$/.test(dateString) ? dateString + ' 00:00' : dateString);
+  if (timestamp === null) return dateString;
+  const diffMs = Date.now() - timestamp;
   const diffMinutes = Math.floor(diffMs / (1000 * 60));
   const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
   const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));

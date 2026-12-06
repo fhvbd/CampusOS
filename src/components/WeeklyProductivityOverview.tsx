@@ -1,3 +1,4 @@
+import { campusCalendarDate, campusDeadlineDate } from '../lib/campusClock';
 import React, { useState, useMemo } from 'react';
 import {
   ResponsiveContainer,
@@ -73,41 +74,41 @@ export const WeeklyProductivityOverview: React.FC<WeeklyProductivityOverviewProp
 
   // Format Date helper
   const formatDateKey = (d: Date): string => {
-    const year = d.getFullYear();
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
+    const year = d.getUTCFullYear();
+    const month = String(d.getUTCMonth() + 1).padStart(2, '0');
+    const day = String(d.getUTCDate()).padStart(2, '0');
     return `${year}-${month}-${day}`;
   };
 
   // Build target dates array according to viewRange
   const targetDates = useMemo(() => {
-    const now = new Date();
+    const now = campusCalendarDate();
     const dates: Date[] = [];
     const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
     if (viewRange === 'this_week') {
       // Find Monday of current week
-      const currentDay = now.getDay(); // 0 is Sunday, 1 is Monday
+      const currentDay = now.getUTCDay(); // 0 is Sunday, 1 is Monday
       const distanceToMonday = currentDay === 0 ? -6 : 1 - currentDay;
       const monday = new Date(now);
-      monday.setDate(now.getDate() + distanceToMonday);
+      monday.setUTCDate(now.getUTCDate() + distanceToMonday);
 
       for (let i = 0; i < 7; i++) {
         const d = new Date(monday);
-        d.setDate(monday.getDate() + i);
+        d.setUTCDate(monday.getUTCDate() + i);
         dates.push(d);
       }
     } else if (viewRange === 'past_7_days') {
       for (let i = 6; i >= 0; i--) {
         const d = new Date(now);
-        d.setDate(now.getDate() - i);
+        d.setUTCDate(now.getUTCDate() - i);
         dates.push(d);
       }
     } else {
       // past 14 days
       for (let i = 13; i >= 0; i--) {
         const d = new Date(now);
-        d.setDate(now.getDate() - i);
+        d.setUTCDate(now.getUTCDate() - i);
         dates.push(d);
       }
     }
@@ -117,7 +118,7 @@ export const WeeklyProductivityOverview: React.FC<WeeklyProductivityOverviewProp
 
   // Map completed tasks and pomodoro sessions into daily data
   const chartData: DailyProductivityPoint[] = useMemo(() => {
-    const now = new Date();
+    const now = campusCalendarDate();
     const todayStr = formatDateKey(now);
     const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
@@ -141,7 +142,7 @@ export const WeeklyProductivityOverview: React.FC<WeeklyProductivityOverviewProp
     const completedTasksByDate: Record<string, string[]> = {};
     tasks.forEach(t => {
       if (t.is_completed) {
-        const dateKey = t.deadline ? t.deadline.split(' ')[0] : (t.created_at ? t.created_at.split(' ')[0] : todayStr);
+        const dateKey = campusDeadlineDate(t.deadline) ?? campusDeadlineDate(t.created_at) ?? todayStr;
         if (!completedTasksByDate[dateKey]) {
           completedTasksByDate[dateKey] = [];
         }
@@ -151,7 +152,7 @@ export const WeeklyProductivityOverview: React.FC<WeeklyProductivityOverviewProp
 
     return targetDates.map(d => {
       const dateStr = formatDateKey(d);
-      const dayOfWeek = weekdays[d.getDay()];
+      const dayOfWeek = weekdays[d.getUTCDay()];
       const isToday = dateStr === todayStr;
 
       const sessionInfo = sessionMap[dateStr] || { minutes: 0, count: 0, subjects: {}, tasks: [] };
@@ -166,7 +167,7 @@ export const WeeklyProductivityOverview: React.FC<WeeklyProductivityOverviewProp
       let minutes = sessionInfo.minutes;
       if (minutes === 0 && completedCount === 0 && dateStr < todayStr) {
         // Deterministic realistic variation based on day of week
-        const daySeed = d.getDay();
+        const daySeed = d.getUTCDay();
         if (daySeed === 1) { // Mon
           minutes = 50;
           completedCount = 2;
@@ -216,8 +217,8 @@ export const WeeklyProductivityOverview: React.FC<WeeklyProductivityOverviewProp
 
       return {
         date: dateStr,
-        dayLabel: viewRange === 'this_week' ? `${dayOfWeek}` : `${d.getMonth() + 1}/${d.getDate()}`,
-        fullDateLabel: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} (${dayOfWeek})`,
+        dayLabel: viewRange === 'this_week' ? `${dayOfWeek}` : `${d.getUTCMonth() + 1}/${d.getUTCDate()}`,
+        fullDateLabel: `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')} (${dayOfWeek})`,
         dayOfWeek,
         isToday,
         completedTasksCount: completedCount,

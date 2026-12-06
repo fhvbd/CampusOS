@@ -1,3 +1,5 @@
+import { showDeferredFeatures } from '../lib/featureVisibility';
+import { campusDate, campusWeekday, isCampusDueToday, normalizeCampusDeadline } from '../lib/campusClock';
 import React, { useState, useMemo } from 'react';
 import { 
   BookOpen, 
@@ -165,8 +167,8 @@ export const HomeTab: React.FC<HomeTabProps> = ({
   };
 
   // Calculate today's courses (day_of_week 1-7)
-  const today = new Date();
-  const dayOfWeek = today.getDay() === 0 ? 7 : today.getDay(); // 1 = Monday
+  const today = campusDate();
+  const dayOfWeek = campusWeekday(today);
   const todayCourses = courses
     .filter(c => c.day_of_week === dayOfWeek && c.weeks.includes(settings.current_week))
     .sort((a, b) => a.start_period - b.start_period);
@@ -192,14 +194,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
   // Determine next course
   const nextCourse = todayCourses.length > 0 ? todayCourses[0] : null;
 
-  // Helper to determine if a deadline is today (matches today's YYYY-MM-DD or demo date 2026-08-31)
-  const now = new Date();
-  const currentFormatted = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-  const isTodayDeadline = (deadlineStr: string) => {
-    if (!deadlineStr) return false;
-    const datePart = deadlineStr.split(' ')[0];
-    return datePart === currentFormatted || datePart === '2026-08-31';
-  };
+  const isTodayDeadline = (deadline: string) => isCampusDueToday(deadline, today);
 
   // Aggregated High-Priority Tasks due today
   const todayHighPriorityTasks = tasks.filter(t => 
@@ -232,7 +227,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
               你好，{user.username}同学 👋
             </h1>
             <p className="text-sm sm:text-base text-blue-50/95 max-w-2xl font-medium leading-relaxed">
-              今天是 {new Date().getFullYear()}年{new Date().getMonth() + 1}月{new Date().getDate()}日 · 第 {settings.current_week} 周 {getFullDayName(dayOfWeek)}。今日共安排 <span className="font-bold text-white bg-white/20 px-2.5 py-0.5 rounded-lg backdrop-blur-xs">{todayCourses.length}</span> 门课程，<span className="font-bold text-white bg-white/20 px-2.5 py-0.5 rounded-lg backdrop-blur-xs">{pendingTasksCount}</span> 项待办。
+              今天是 {today.replace(/^(\d+)-(\d+)-(\d+)$/, "$1年$2月$3日")} · {settings.current_week ? "第 " + settings.current_week + " 周" : "未开学"} {getFullDayName(dayOfWeek)}。今日共安排 <span className="font-bold text-white bg-white/20 px-2.5 py-0.5 rounded-lg backdrop-blur-xs">{todayCourses.length}</span> 门课程，<span className="font-bold text-white bg-white/20 px-2.5 py-0.5 rounded-lg backdrop-blur-xs">{pendingTasksCount}</span> 项待办。
             </p>
           </div>
 
@@ -538,7 +533,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                       <div className="flex items-center gap-2 text-[11px] font-mono text-slate-500">
                         <Clock className="h-3.5 w-3.5 text-rose-500 shrink-0" />
                         <span className="font-bold text-rose-600">
-                          今日 {task.deadline.includes(' ') ? task.deadline.split(' ')[1] : ''} 截止
+                          今日 {normalizeCampusDeadline(task.deadline)?.split(' ')[1] ?? '当天'} 截止
                         </span>
                       </div>
 
@@ -758,7 +753,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                 </div>
               </button>
 
-              <button
+              {showDeferredFeatures && <button
                 onClick={onOpenGroupMessageTodo}
                 className="flex items-center gap-3 p-3.5 rounded-2xl bg-white/70 hover:bg-white/95 border border-indigo-200/80 shadow-2xs hover:shadow-xs transition-all text-left cursor-pointer group active:scale-98 ring-1 ring-indigo-500/10"
               >
@@ -772,7 +767,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                   </div>
                   <div className="text-[10px] text-slate-500 font-medium mt-0.5">智能抓取行动项</div>
                 </div>
-              </button>
+              </button>}
 
               <button
                 onClick={() => onNavigateTab('notice')}
@@ -800,7 +795,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                 </div>
               </button>
 
-              <button
+              {showDeferredFeatures && <button
                 onClick={() => onNavigateTab('profile')}
                 className="flex items-center gap-3 p-3.5 rounded-2xl bg-white/70 hover:bg-white/95 border border-white/90 shadow-2xs hover:shadow-xs transition-all text-left cursor-pointer group active:scale-98"
               >
@@ -811,7 +806,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                   <div className="text-xs font-black text-slate-900 group-hover:text-blue-700">校园一卡通</div>
                   <div className="text-[10px] text-slate-500 font-medium mt-0.5">充值与门禁</div>
                 </div>
-              </button>
+              </button>}
             </div>
           </div>
         </div>

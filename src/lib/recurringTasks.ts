@@ -1,82 +1,52 @@
 import { Task, RecurrenceFrequency } from '../types';
+import { addCampusDays, addCampusMonths, campusDate, campusWeekday, normalizeCampusDeadline } from './campusClock';
 
-/**
- * Helper to calculate the next deadline based on recurrence pattern
- */
 export function calculateNextDeadline(
-  currentDeadlinestr: string,
+  currentDeadline: string,
   pattern: RecurrenceFrequency = 'daily',
-  interval: number = 1,
-  daysOfWeek?: number[]
+  interval = 1,
+  daysOfWeek?: number[],
+  monthDay?: number,
 ): string {
-  if (!currentDeadlinestr) {
-    const now = new Date();
-    currentDeadlinestr = `${now.toISOString().split('T')[0]} 23:59`;
-  }
-
-  const parts = currentDeadlinestr.trim().split(' ');
-  const datePart = parts[0];
-  const timePart = parts[1] || '23:59';
-
-  const [yearStr, monthStr, dayStr] = datePart.split('-');
-  const baseDate = new Date(
-    parseInt(yearStr, 10),
-    parseInt(monthStr, 10) - 1,
-    parseInt(dayStr, 10),
-    12, // midday to prevent DST shift
-    0,
-    0
-  );
-
-  const nextDate = new Date(baseDate);
+  const normalized = normalizeCampusDeadline(currentDeadline) ?? campusDate();
+  const [date, time] = normalized.split(' ');
+  const step = Number.isFinite(interval) ? Math.max(1, Math.trunc(interval)) : 1;
+  let nextDate = date;
 
   if (pattern === 'daily') {
-    if (daysOfWeek && daysOfWeek.length > 0) {
-      // Find the next matching day of week (1=Mon ... 7=Sun)
-      let found = false;
-      for (let offset = 1; offset <= 14; offset++) {
-        const testD = new Date(baseDate);
-        testD.setDate(baseDate.getDate() + offset);
-        const jsDay = testD.getDay();
-        const campusDay = jsDay === 0 ? 7 : jsDay;
-        if (daysOfWeek.includes(campusDay)) {
-          nextDate.setTime(testD.getTime());
-          found = true;
-          break;
-        }
-      }
-      if (!found) {
-        nextDate.setDate(baseDate.getDate() + Math.max(1, interval));
-      }
-    } else {
-      nextDate.setDate(baseDate.getDate() + Math.max(1, interval));
-    }
+    const weekday = campusWeekday(date);
+    const distances = daysOfWeek?.filter(day => Number.isInteger(day) && day >= 1 && day <= 7)
+      .map(day => (day - weekday + 6) % 7 + 1);
+    nextDate = addCampusDays(date, distances?.length ? Math.min(...distances) : step);
   } else if (pattern === 'weekly') {
-    nextDate.setDate(baseDate.getDate() + 7 * Math.max(1, interval));
+    nextDate = addCampusDays(date, step * 7);
   } else if (pattern === 'monthly') {
-    nextDate.setMonth(baseDate.getMonth() + Math.max(1, interval));
+    nextDate = addCampusMonths(date, step, monthDay);
   }
 
-  const y = nextDate.getFullYear();
-  const m = String(nextDate.getMonth() + 1).padStart(2, '0');
-  const d = String(nextDate.getDate()).padStart(2, '0');
-
-  return `${y}-${m}-${d} ${timePart}`;
+  return time ? nextDate + ' ' + time : nextDate;
 }
 
 /**
- * Creates the next iteration of a recurring task
+ * 创建下期任务，并保留原定的每月截止日。
  */
 export function generateNextRecurringTask(completedTask: Task): Task | null {
   if (!completedTask.is_recurring || !completedTask.recurrence_pattern || completedTask.recurrence_pattern === 'none') {
     return null;
   }
 
+  const isMonthly = completedTask.recurrence_pattern === 'monthly';
+  const originalDate = normalizeCampusDeadline(completedTask.deadline) ?? campusDate();
+  const savedDay = completedTask.recurrence_month_day;
+  const monthDay = isMonthly
+    ? (savedDay && Number.isInteger(savedDay) && savedDay >= 1 && savedDay <= 31 ? savedDay : Number(originalDate.slice(8, 10)))
+    : undefined;
   const nextDeadline = calculateNextDeadline(
     completedTask.deadline,
     completedTask.recurrence_pattern,
     completedTask.recurrence_interval || 1,
-    completedTask.recurrence_days_of_week
+    completedTask.recurrence_days_of_week,
+    monthDay,
   );
 
   const nextStreak = (completedTask.recurrence_streak || 0) + 1;
@@ -87,9 +57,10 @@ export function generateNextRecurringTask(completedTask: Task): Task | null {
     deadline: nextDeadline,
     is_completed: false,
     completed: false,
-    created_at: new Date().toISOString().split('T')[0],
+    created_at: campusDate(),
     parent_recurring_id: completedTask.parent_recurring_id || completedTask.id,
     recurrence_streak: nextStreak,
+    recurrence_month_day: monthDay,
   };
 
   return nextTask;

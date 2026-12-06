@@ -1,3 +1,4 @@
+import { utcDate } from './campusClock';
 import { jsPDF } from 'jspdf';
 import { SubTask, TaskPriority } from '../types';
 
@@ -302,7 +303,7 @@ export async function generateTaskFocusReportPdf(payload: TaskFocusReportPayload
   }
 
   // 6. Footer Timestamp & Signature
-  const nowStr = new Date().toLocaleString('zh-CN', { hour12: false });
+  const nowStr = new Date().toISOString();
   ctx.fillStyle = '#94A3B8';
   ctx.font = `600 11px ${fontSans}`;
   ctx.fillText(`报告生成时间：${nowStr}   ·   由 CampusOS 智能校园学习专注引擎自动统计导出`, 48, pageHeight - 32);
@@ -318,6 +319,6 @@ export async function generateTaskFocusReportPdf(payload: TaskFocusReportPayload
   pdf.addImage(imgData, 'PNG', 0, 0, 210, 297, undefined, 'FAST');
 
   const safeTitle = cleanTitle.replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 20) || 'Task';
-  const dateSuffix = new Date().toISOString().split('T')[0];
+  const dateSuffix = utcDate(new Date());
   pdf.save(`CampusOS_Focus_Report_${safeTitle}_${dateSuffix}.pdf`);
 }

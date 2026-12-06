@@ -1,3 +1,4 @@
+import { campusDate } from '../lib/campusClock';
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import Markdown from 'react-markdown';
@@ -102,10 +103,10 @@ export const SmartStudyPlanModal: React.FC<SmartStudyPlanModalProps> = ({
       description: `${block.dayLabel} ${block.timeSlot} · 建议投入 ${block.pomodoroCount} 个番茄钟 (${block.pomodoroCount * 25}min)\n${block.description}`,
       category: 'homework',
       priority: block.priority,
-      deadline: `${new Date().getFullYear()}-09-02 ${block.timeSlot.split(' - ')[1] || '21:00'}`,
+      deadline: `${campusDate()} ${block.timeSlot.split(' - ')[1] || '21:00'}`,
       is_completed: false,
       course_name: block.courseName,
-      created_at: new Date().toISOString().split('T')[0],
+      created_at: campusDate(),
       auto_tag_label: '智能规划',
       auto_tag_icon: 'Sparkles',
     };

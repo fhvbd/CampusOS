@@ -1,3 +1,4 @@
+import { campusTime } from './campusClock';
 export type TimeOfDayPeriod = 'morning' | 'noon' | 'afternoon' | 'evening' | 'night';
 
 export interface QuickBreakActivity {
@@ -218,7 +219,7 @@ export function getCurrentTimePeriod(date: Date = new Date()): {
   greeting: string;
   iconName: string;
 } {
-  const hours = date.getHours();
+  const hours = Number(campusTime(date).slice(0, 2));
 
   if (hours >= 6 && hours < 12) {
     return {

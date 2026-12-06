@@ -1,3 +1,4 @@
+import { showDeferredFeatures } from '../lib/featureVisibility';
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
@@ -48,7 +49,7 @@ interface CommandPaletteProps {
   onOpenNewCourse: () => void;
   onOpenSearch: () => void;
   onOpenPwaModal?: () => void;
-  onRefreshSync: () => void;
+  onReloadLocalData: () => void;
   onExportBackup: () => void;
   onOpenImport: () => void;
   onResetData: () => void;
@@ -64,7 +65,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onOpenNewCourse,
   onOpenSearch,
   onOpenPwaModal,
-  onRefreshSync,
+  onReloadLocalData,
   onExportBackup,
   onOpenImport,
   onResetData,
@@ -95,16 +96,15 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     },
     {
       id: 'action-sync-data',
-      title: '同步校园与教务数据',
+      title: '重新读取本机数据',
       category: 'actions',
       categoryLabel: '核心操作',
       icon: RefreshCw,
-      shortcut: 'Alt + S',
-      keywords: ['同步', '教务', '更新', 'sync', '刷新', '网关', 'cas'],
-      description: '拉取最新教务课表、选课状态与一卡通消费数据',
+      keywords: ['本机', '存储', '刷新', 'reload'],
+      description: '重新读取当前浏览器保存的课表、通知、待办与设置',
       action: () => {
         onClose();
-        onRefreshSync();
+        onReloadLocalData();
       },
     },
     {
@@ -149,7 +149,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         }
       },
     },
-    {
+    ...(showDeferredFeatures ? ([ {
       id: 'action-group-message-todo',
       title: 'AI 群消息待办提取中心',
       category: 'actions',
@@ -163,7 +163,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           onOpenGroupMessageTodo();
         }
       },
-    },
+    } ] satisfies CommandItem[]) : []),
     {
       id: 'action-export-backup',
       title: '备份与导出数据 (JSON)',
@@ -270,8 +270,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       categoryLabel: '页面跳转',
       icon: User,
       shortcut: '5',
-      keywords: ['个人', '设置', 'profile', 'settings', '学籍', '一卡通', '偏好'],
-      description: '学籍卡片、一卡通充值、外观偏好与数据备份',
+      keywords: ['个人', '设置', 'profile', 'settings', '学籍', '偏好'],
+      description: '个人资料、外观偏好与数据备份',
       action: () => {
         onClose();
         onNavigateTab('profile');
@@ -416,7 +416,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               type="text"
               value={query}
               onChange={e => setQuery(e.target.value)}
-              placeholder="输入指令或操作，例如：新建任务、智能课表、同步数据、导出备份..."
+              placeholder="输入指令，例如新建任务、查看课表、读取本机数据或导出备份…"
               className="w-full bg-transparent border-none text-slate-800 placeholder-slate-400 text-sm sm:text-base font-semibold focus:outline-hidden"
             />
             {query && (

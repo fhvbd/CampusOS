@@ -1,3 +1,4 @@
+import { campusDate, campusDeadlineTimestamp, isCampusDueToday } from '../lib/campusClock';
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Home, 
@@ -33,38 +34,22 @@ export const Navigation: React.FC<NavigationProps> = ({
   const accentTheme = getAccentTheme(settings?.accent_color);
 
   // Real-time ticker to re-evaluate deadlines every 30 seconds
-  const [ticker, setTicker] = useState(0);
+  const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    const timer = setInterval(() => setTicker(t => t + 1), 30000);
+    const timer = setInterval(() => setNow(Date.now()), 30000);
     return () => clearInterval(timer);
   }, []);
 
   // Compute tasks due within next 24 hours (or overdue today), particularly high-priority items
   const upcoming24hTasks = useMemo(() => {
     if (!tasks || tasks.length === 0) return [];
-    const now = new Date();
-    const currentFormatted = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-
-    return tasks.filter(t => {
-      if (t.is_completed || !t.deadline) return false;
-
-      // Real timestamp check
-      const taskDate = new Date(t.deadline.replace(' ', 'T'));
-      if (!isNaN(taskDate.getTime())) {
-        const diffHours = (taskDate.getTime() - now.getTime()) / (1000 * 60 * 60);
-        // Due within upcoming 24h or due earlier today
-        if (diffHours >= -24 && diffHours <= 24) return true;
-      }
-
-      // Demo date match fallback (e.g. today 2026-08-31 or 2026-09-01)
-      const datePart = t.deadline.split(' ')[0];
-      if (datePart === currentFormatted || datePart === '2026-08-31' || datePart === '2026-09-01') {
-        return true;
-      }
-
-      return false;
+    const today = campusDate(new Date(now));
+    return tasks.filter(task => {
+      if (task.is_completed || !task.deadline) return false;
+      const deadline = campusDeadlineTimestamp(task.deadline);
+      return deadline !== null && (isCampusDueToday(task.deadline, today) || (deadline > now && deadline - now <= 86_400_000));
     });
-  }, [tasks, ticker]);
+  }, [tasks, now]);
 
   const highPriority24hCount = upcoming24hTasks.filter(t => t.priority === 'high').length;
   const hasUrgent24hTasks = upcoming24hTasks.length > 0;

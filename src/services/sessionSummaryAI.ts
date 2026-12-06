@@ -1,3 +1,4 @@
+import { campusTime } from '../lib/campusClock';
 import { Task, Course } from '../types';
 
 export interface FollowUpStudyTopic {
@@ -158,7 +159,7 @@ export function generateSessionSummary({
   courses = [],
 }: GenerateSummaryParams): SessionSummaryData {
   const now = new Date();
-  const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const timeStr = campusTime(now);
   const subjectClean = subject.trim();
 
   // 1. Identify relevant tasks from user's todo list

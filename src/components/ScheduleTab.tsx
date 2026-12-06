@@ -1,3 +1,4 @@
+import { campusWeekday } from '../lib/campusClock';
 import React, { useState } from 'react';
 import { 
   ChevronLeft, 
@@ -40,7 +41,8 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
   onAskAIForStudyPlan,
   onSaveTask,
 }) => {
-  const [selectedWeek, setSelectedWeek] = useState<number>(settings.current_week || 1);
+  const [pickedWeek, setSelectedWeek] = useState<number | null>(null);
+  const selectedWeek = pickedWeek ?? settings.current_week;
   const [viewMode, setViewMode] = useState<'week' | 'day' | 'month' | 'exam'>('week');
   const [selectedDay, setSelectedDay] = useState<number>(1); // Monday = 1
 
@@ -78,8 +80,8 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
               </button>
               
               <div className="px-4 py-1 text-sm font-black text-slate-900 min-w-32 text-center">
-                第 {selectedWeek} 周
-                {selectedWeek === settings.current_week && (
+                {selectedWeek ? '第 ' + selectedWeek + ' 周' : '未开学'}
+                {selectedWeek > 0 && selectedWeek === settings.current_week && (
                   <span className="ml-1.5 text-[10px] font-black text-blue-700 bg-blue-500/15 border border-blue-500/25 px-2 py-0.5 rounded-full">
                     本周
                   </span>
@@ -98,7 +100,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
             </div>
 
             <button
-              onClick={() => setSelectedWeek(settings.current_week)}
+              onClick={() => setSelectedWeek(null)}
               className="px-3.5 py-2 rounded-2xl bg-blue-500/10 hover:bg-blue-500/20 text-blue-700 text-xs font-bold border border-blue-500/20 transition-all cursor-pointer backdrop-blur-xs active:scale-95"
             >
               回到本周
@@ -175,7 +177,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                   节次 / 时间
                 </div>
                 {days.map(dayIndex => {
-                  const isToday = new Date().getDay() === (dayIndex === 7 ? 0 : dayIndex);
+                  const isToday = selectedWeek > 0 && selectedWeek === settings.current_week && campusWeekday() === dayIndex;
                   return (
                     <div
                       key={dayIndex}

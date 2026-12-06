@@ -1,3 +1,4 @@
+import { campusDate, campusTime } from '../lib/campusClock';
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
@@ -307,7 +308,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
   // Load persistent stats for today on mount
   useEffect(() => {
     try {
-      const todayStr = new Date().toISOString().split('T')[0];
+      const todayStr = campusDate();
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
@@ -325,7 +326,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
   // Save persistent stats
   const saveSessionStats = (newCount: number, addedMinutes: number, logEntry: StudySessionLog) => {
     try {
-      const todayStr = new Date().toISOString().split('T')[0];
+      const todayStr = campusDate();
       const newTotal = totalFocusMinutes + addedMinutes;
       const newLogs = [logEntry, ...sessionLogs];
       setCompletedSessions(newCount);
@@ -416,7 +417,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
         const nextCompleted = completedSessions + 1;
         const nextTotalMinutes = totalFocusMinutes + workDuration;
         const now = new Date();
-        const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        const timeStr = campusTime(now);
         
         const newLog: StudySessionLog = {
           id: `log_${Date.now()}`,

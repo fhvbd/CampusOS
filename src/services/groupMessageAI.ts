@@ -1,3 +1,4 @@
+import { campusDate } from '../lib/campusClock';
 import { 
   RawGroupMessage, 
   AIExtractedTodo, 
@@ -377,7 +378,7 @@ export const GroupMessageAIService = {
       priority: todo.priority,
       deadline: todo.deadline || '2026-09-08 20:00',
       is_completed: false,
-      created_at: new Date().toISOString().split('T')[0],
+      created_at: campusDate(),
       auto_tag_label: todo.category === 'academic' ? '作业提交' : todo.action_type === 'meeting' ? '会议研讨' : '群聊事项',
       auto_tag_icon: todo.action_type === 'meeting' ? 'Users' : todo.action_type === 'payment' ? 'CreditCard' : 'CheckSquare',
     };

@@ -1,3 +1,5 @@
+import { campusTime } from '../lib/campusClock';
+import { showDeferredFeatures } from '../lib/featureVisibility';
 import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import Markdown from 'react-markdown';
@@ -86,7 +88,7 @@ export const AIAssistantTab: React.FC<AIAssistantTabProps> = ({
       id: `u_${Date.now()}`,
       role: 'user',
       content: query,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      timestamp: campusTime(),
     };
 
     setMessages(prev => [...prev, userMsg]);
@@ -105,7 +107,7 @@ export const AIAssistantTab: React.FC<AIAssistantTabProps> = ({
         id: `a_${Date.now()}`,
         role: 'assistant',
         content: res.reply,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        timestamp: campusTime(),
         suggested_actions: res.suggested_actions,
       };
 
@@ -116,7 +118,7 @@ export const AIAssistantTab: React.FC<AIAssistantTabProps> = ({
         id: `err_${Date.now()}`,
         role: 'assistant',
         content: '抱歉，当前 AI 响应遇到一点波动，请稍后再试或检查网络设置。',
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        timestamp: campusTime(),
       };
       setMessages(prev => [...prev, errMsg]);
     } finally {
@@ -140,7 +142,7 @@ export const AIAssistantTab: React.FC<AIAssistantTabProps> = ({
         id: `m_init_${Date.now()}`,
         role: 'assistant',
         content: '对话记录已清空。有什么可以帮您的吗？',
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        timestamp: campusTime(),
       },
     ]);
   };
@@ -209,7 +211,7 @@ export const AIAssistantTab: React.FC<AIAssistantTabProps> = ({
       </div>
 
       {/* 2.4. Focus Music Lo-Fi Study Playlists & Ambient Soundscapes */}
-      <FocusMusicPlayer />
+      {showDeferredFeatures && <FocusMusicPlayer />}
 
       {/* 2.5. Pomodoro Focus Timer with Custom Time, Break Suggestions & Session Summary */}
       <PomodoroTimer 
@@ -257,7 +259,7 @@ ${topicsSection}
             id: `break_${Date.now()}`,
             role: 'assistant',
             content: `☕ **深度专注周期完成提醒 ${subjectTag}**\n\n太棒了！您刚刚完成了一个高强度的专注学习周期。根据认知科学与学习曲线，持续专注后大脑需要 **${breakMinutes} 分钟** 的微休息来巩固短期记忆与神经突触连接。\n\n**建议的放松方式：**\n1. 🌿 **20-20-20 用眼法则**：离开屏幕，眺望 6 米外的绿色植物或窗外 20 秒以上\n2. 💧 **起身补水**：站起身走动并活动颈椎与腰背，喝一杯温开水\n3. 🧘 **深慢呼吸**：进行 3 次深慢腹式呼吸，平复中枢神经\n\n休息结束后我们继续高效冲刺！`,
-            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            timestamp: campusTime(),
             suggested_actions: ['制定下一轮专注冲刺计划', '帮我梳理本课程考点精要', '为我出两道自测模拟题'],
           };
           setMessages(prev => [...prev, breakTip]);
@@ -333,7 +335,7 @@ ${topicsSection}
                           </button>
 
                           <button
-                            onClick={() => onAddTaskFromAI(msg.content.slice(0, 40) + '...', '2026-09-07')}
+                            onClick={() => onAddTaskFromAI(msg.content.slice(0, 40) + '...')}
                             className="hover:text-indigo-600 flex items-center gap-1 cursor-pointer ml-2.5 px-2.5 py-0.5 rounded-md hover:bg-indigo-50/60 transition-colors"
                             title="把要点加入待办任务"
                           >

@@ -1,3 +1,4 @@
+import { campusCalendarDate, campusDate, campusTime } from '../lib/campusClock';
 import React, { useState, useMemo } from 'react';
 import {
   Flame,
@@ -63,9 +64,9 @@ export const StudyStreakTracker: React.FC<StudyStreakTrackerProps> = ({
 
   // Helper to format YYYY-MM-DD
   const formatDateKey = (d: Date) => {
-    const year = d.getFullYear();
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
+    const year = d.getUTCFullYear();
+    const month = String(d.getUTCMonth() + 1).padStart(2, '0');
+    const day = String(d.getUTCDate()).padStart(2, '0');
     return `${year}-${month}-${day}`;
   };
 
@@ -80,14 +81,14 @@ export const StudyStreakTracker: React.FC<StudyStreakTrackerProps> = ({
 
   // Compute Current Streak & Longest Streak
   const streakStats = useMemo(() => {
-    const now = new Date();
+    const now = campusCalendarDate();
     let currentStreak = 0;
     let longestStreak = 0;
 
     // Check consecutive days starting from today or yesterday
     const todayKey = formatDateKey(now);
     const yesterday = new Date(now);
-    yesterday.setDate(now.getDate() - 1);
+    yesterday.setUTCDate(now.getUTCDate() - 1);
     const yesterdayKey = formatDateKey(yesterday);
 
     let checkDate = new Date(now);
@@ -106,7 +107,7 @@ export const StudyStreakTracker: React.FC<StudyStreakTrackerProps> = ({
       const k = formatDateKey(tempDate);
       if (dailyMinutesMap[k] && dailyMinutesMap[k] > 0) {
         currentStreak++;
-        tempDate.setDate(tempDate.getDate() - 1);
+        tempDate.setUTCDate(tempDate.getUTCDate() - 1);
       } else {
         break;
       }
@@ -119,7 +120,7 @@ export const StudyStreakTracker: React.FC<StudyStreakTrackerProps> = ({
 
     sortedDates.forEach(dateStr => {
       if (dailyMinutesMap[dateStr] > 0) {
-        const d = new Date(dateStr + 'T00:00:00');
+        const d = new Date(dateStr + 'T00:00:00Z');
         if (prevDate) {
           const diffDays = Math.round((d.getTime() - prevDate.getTime()) / (1000 * 3600 * 24));
           if (diffDays === 1) {
@@ -236,7 +237,7 @@ export const StudyStreakTracker: React.FC<StudyStreakTrackerProps> = ({
 
   // Generate 28-day contribution heatmap data for Recharts
   const heatmapData = useMemo(() => {
-    const now = new Date();
+    const now = campusCalendarDate();
     const data: {
       dateStr: string;
       label: string;
@@ -252,11 +253,11 @@ export const StudyStreakTracker: React.FC<StudyStreakTrackerProps> = ({
     // Generate past 28 days
     for (let i = 27; i >= 0; i--) {
       const d = new Date(now);
-      d.setDate(now.getDate() - i);
+      d.setUTCDate(now.getUTCDate() - i);
       const dateKey = formatDateKey(d);
       const parts = dateKey.split('-');
       const label = `${parts[1]}/${parts[2]}`;
-      const dayOfWeek = weekdays[d.getDay()];
+      const dayOfWeek = weekdays[d.getUTCDay()];
 
       let minutes = dailyMinutesMap[dateKey] || 0;
       // Provide realistic student activity pattern for demo
@@ -299,8 +300,8 @@ export const StudyStreakTracker: React.FC<StudyStreakTrackerProps> = ({
   // Quick check-in simulation
   const handleQuickCheckIn = () => {
     const now = new Date();
-    const todayStr = formatDateKey(now);
-    const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const todayStr = campusDate(now);
+    const timeStr = campusTime(now);
 
     const newRecord: PomodoroHistoryRecord = {
       id: `checkin_${Date.now()}`,

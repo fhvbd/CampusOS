@@ -1,3 +1,6 @@
+import { recordBackupDownloadRequest } from '../lib/localStorageStatus';
+import { showDeferredFeatures } from '../lib/featureVisibility';
+import { utcDate, campusDate } from '../lib/campusClock';
 import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { 
   User, 
@@ -502,12 +505,13 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
     const jsonString = JSON.stringify(backup, null, 2);
     const blob = new Blob([jsonString], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
-    const fileName = `CampusOS_Backup_${user.student_id}_${new Date().toISOString().split('T')[0]}.json`;
+    const fileName = `CampusOS_Backup_${user.student_id}_${utcDate(new Date())}.json`;
     const a = document.createElement('a');
     a.href = url;
     a.download = fileName;
     a.click();
     URL.revokeObjectURL(url);
+    recordBackupDownloadRequest(backup.exported_at);
 
     setBackupSuccessInfo(`已成功导出 ${courses.length} 门课程、${tasks.length} 项待办、${notices.length} 条通知到 ${fileName}`);
     setTimeout(() => {
@@ -585,12 +589,12 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
                     <div className="h-16 w-16 sm:h-18 sm:w-18 rounded-2xl bg-linear-to-tr from-blue-600 via-indigo-600 to-purple-600 text-white flex items-center justify-center font-black text-2xl shadow-xl shadow-indigo-500/30 border-2 border-white/40 backdrop-blur-md">
                       {user.username.slice(0, 1)}
                     </div>
-                    <span
+                    {showDeferredFeatures && <span
                       className="absolute -bottom-1 -right-1 h-5 w-5 rounded-full bg-emerald-500 border-2 border-slate-900 flex items-center justify-center shadow-xs"
                       title="在线认证中"
                     >
                       <CheckCircle2 className="h-3 w-3 text-white" />
-                    </span>
+                    </span>}
                   </div>
 
                   <div className="min-w-0 space-y-1">
@@ -642,8 +646,8 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
                 <div className="p-4 rounded-2xl bg-white/10 border border-white/20 space-y-3 backdrop-blur-md">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="text-[11px] text-slate-300 font-bold block mb-1">姓名</label>
-                      <input
+                      <label htmlFor="profile-name" className="text-[11px] text-slate-300 font-bold block mb-1">姓名</label>
+                      <input id="profile-name"
                         type="text"
                         value={tempName}
                         onChange={e => setTempName(e.target.value)}
@@ -651,8 +655,8 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="text-[11px] text-slate-300 font-bold block mb-1">专业方向</label>
-                      <input
+                      <label htmlFor="profile-major" className="text-[11px] text-slate-300 font-bold block mb-1">专业方向</label>
+                      <input id="profile-major"
                         type="text"
                         value={tempMajor}
                         onChange={e => setTempMajor(e.target.value)}
@@ -724,13 +728,13 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
                 <div className="bg-white/10 hover:bg-white/15 transition-all backdrop-blur-xl rounded-2xl p-4 border border-white/15">
                   <div className="flex items-center justify-between gap-1">
                     <span className="text-[11px] text-slate-300 font-semibold">一卡通余额</span>
-                    <button
+                    {showDeferredFeatures && <button
                       type="button"
                       onClick={() => setShowRechargeModal(true)}
                       className="text-[10px] font-bold text-emerald-300 hover:text-emerald-200 underline underline-offset-2 cursor-pointer"
                     >
                       充值
-                    </button>
+                    </button>}
                   </div>
                   <div className="text-2xl font-black text-emerald-400 font-mono tabular-nums mt-1">
                     ¥{user.campus_card_balance.toFixed(2)}
@@ -785,7 +789,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
           </div>
 
           {/* 1B. Integrated Campus Systems Matrix (Compact 2×2 Grid Paired Below User Stats) */}
-          <div className="glass-panel rounded-3xl p-5 sm:p-6 space-y-4">
+          {showDeferredFeatures && <div className="glass-panel rounded-3xl p-5 sm:p-6 space-y-4">
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-black text-sm sm:text-base text-slate-900 flex items-center gap-2.5">
                 <div className="h-7 w-7 rounded-xl bg-blue-500/15 border border-blue-500/25 text-blue-700 flex items-center justify-center shrink-0">
@@ -819,16 +823,16 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
                   <div className="h-8 w-8 rounded-xl bg-emerald-500/15 border border-emerald-500/25 text-emerald-700 flex items-center justify-center shrink-0">
                     <CreditCard className="h-4 w-4" />
                   </div>
-                  <button
+                  {showDeferredFeatures && <button
                     type="button"
                     onClick={() => setShowRechargeModal(true)}
                     className="text-[10px] font-black text-blue-600 hover:text-blue-800 bg-blue-500/10 hover:bg-blue-500/20 px-2 py-0.5 rounded-lg transition-all cursor-pointer whitespace-nowrap"
                   >
                     快捷充值
-                  </button>
+                  </button>}
                 </div>
                 <div>
-                  <div className="text-xs font-black text-slate-900">一卡通消费码</div>
+                  <div className="text-xs font-black text-slate-900">一卡通余额</div>
                   <div className="text-[10px] text-slate-500 font-mono tabular-nums mt-0.5">
                     余额 ¥{user.campus_card_balance.toFixed(2)}
                   </div>
@@ -863,7 +867,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
                 </div>
               </div>
             </div>
-          </div>
+          </div>}
         </div>
 
         {/* RIGHT COLUMN (7 cols): Theme Customizer + Liquid Glass Material Picker & Central Live Preview */}
@@ -1329,24 +1333,19 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
             {/* Current Semester */}
             <div className="py-4 flex items-center justify-between gap-4">
               <div>
-                <div className="font-bold text-slate-800">学期与开学周次</div>
-                <div className="text-slate-500 text-[11px] sm:text-xs font-medium mt-0.5">当前处于：{settings.semester_name}</div>
+                <label htmlFor="semester-start-date" className="font-bold text-slate-800">学期开学日期</label>
+                <div className="text-slate-500 text-[11px] sm:text-xs font-medium mt-0.5">
+                  {settings.semester_name && (settings.semester_name + " · ")}
+                  {settings.current_week ? "第 " + settings.current_week + " 周（" + (settings.current_week % 2 ? "单周" : "双周") + "）" : "未开学"}
+                </div>
               </div>
-              <select
-                value={settings.current_week}
-                onChange={e => onUpdateSettings({ current_week: parseInt(e.target.value, 10) })}
-                className="px-4 py-2.5 rounded-xl border border-white/80 bg-white/70 backdrop-blur-md font-bold text-slate-800 text-xs sm:text-sm focus:outline-hidden focus:ring-2 focus:ring-blue-500 shadow-2xs cursor-pointer"
-              >
-                {Array.from({ length: 20 }, (_, i) => i + 1).map(w => (
-                  <option key={w} value={w}>
-                    第 {w} 周
-                  </option>
-                ))}
-              </select>
+              <input id="semester-start-date" type="date" value={settings.semester_start_date}
+                onChange={e => onUpdateSettings({ semester_start_date: e.target.value })}
+                className="px-4 py-2.5 rounded-xl border border-white/80 bg-white/70 text-slate-800" />
             </div>
 
             {/* Auto CAS sync */}
-            <div className="py-4 flex items-center justify-between gap-4">
+            {showDeferredFeatures && <div className="py-4 flex items-center justify-between gap-4">
               <div>
                 <div className="font-bold text-slate-800">自动同步教务数据</div>
                 <div className="text-slate-500 text-[11px] sm:text-xs font-medium mt-0.5">每次启动时自动检查课表变更与考试更新</div>
@@ -1357,7 +1356,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
                 onChange={e => onUpdateSettings({ auto_sync_cas: e.target.checked })}
                 className="rounded text-blue-600 focus:ring-blue-500 h-4.5 w-4.5 cursor-pointer"
               />
-            </div>
+            </div>}
 
             {/* Notification alerts & 2-Hour Due Desktop Alert System */}
             <div className="py-4 space-y-3">
@@ -1434,7 +1433,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
                             priority: 'high',
                             deadline: '今日 23:59',
                             is_completed: false,
-                            created_at: '2026-10-12',
+                            created_at: campusDate(),
                             course_name: '高等数学 (上)'
                           };
                           NotificationManager.sendTaskDueNotification(demoTask, 45, undefined, true);
@@ -1597,7 +1596,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
       </div>
 
       {/* Recharge Modal (Frosted Liquid Glass Modal) */}
-      {showRechargeModal && (
+      {showDeferredFeatures && showRechargeModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-md flex items-center justify-center p-4">
           <div className="glass-panel rounded-3xl p-6 sm:p-7 max-w-sm w-full space-y-5 shadow-2xl border border-white/80 backdrop-blur-2xl">
             <h4 className="font-black text-lg text-slate-900">一卡通快捷充值模拟</h4>

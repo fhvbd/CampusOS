@@ -1,3 +1,4 @@
+import { campusCalendarDate } from '../lib/campusClock';
 import React, { useState, useMemo } from 'react';
 import {
   ResponsiveContainer,
@@ -82,15 +83,15 @@ export const ThirtyDayTaskCompletionChart: React.FC<ThirtyDayTaskCompletionChart
 
   // Format Date helper
   const formatDateKey = (d: Date): string => {
-    const year = d.getFullYear();
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
+    const year = d.getUTCFullYear();
+    const month = String(d.getUTCMonth() + 1).padStart(2, '0');
+    const day = String(d.getUTCDate()).padStart(2, '0');
     return `${year}-${month}-${day}`;
   };
 
   // Build 30 continuous days data
   const thirtyDaysData: DailyTaskHistoryItem[] = useMemo(() => {
-    const now = new Date();
+    const now = campusCalendarDate();
     const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
     const items: DailyTaskHistoryItem[] = [];
 
@@ -165,9 +166,9 @@ export const ThirtyDayTaskCompletionChart: React.FC<ThirtyDayTaskCompletionChart
     // Construct 30 days starting from 29 days ago up to today
     for (let i = 29; i >= 0; i--) {
       const d = new Date(now);
-      d.setDate(now.getDate() - i);
+      d.setUTCDate(now.getUTCDate() - i);
       const dateKey = formatDateKey(d);
-      const dayOfWeekIdx = d.getDay();
+      const dayOfWeekIdx = d.getUTCDay();
       const isWeekend = dayOfWeekIdx === 0 || dayOfWeekIdx === 6;
       const isToday = i === 0;
 
@@ -204,13 +205,13 @@ export const ThirtyDayTaskCompletionChart: React.FC<ThirtyDayTaskCompletionChart
         else other++;
       });
 
-      const month = d.getMonth() + 1;
-      const dayNum = d.getDate();
+      const month = d.getUTCMonth() + 1;
+      const dayNum = d.getUTCDate();
 
       items.push({
         dateKey,
         dayLabel: `${month}/${dayNum < 10 ? '0' + dayNum : dayNum}`,
-        fullDateLabel: `${d.getFullYear()}年${month}月${dayNum}日`,
+        fullDateLabel: `${d.getUTCFullYear()}年${month}月${dayNum}日`,
         dayOfWeek: weekdays[dayOfWeekIdx],
         isWeekend,
         isToday,

@@ -1,3 +1,4 @@
+import { campusDate } from './lib/campusClock';
 import { UserProfile, Course, Notice, Task, AIStudyTool, AppSettings, CustomTaskCategory } from './types';
 
 export const INITIAL_USER: UserProfile = {
@@ -326,7 +327,7 @@ export const INITIAL_NOTICES: Notice[] = [
     is_read: true,
     is_starred: true,
     is_urgent: false,
-    deadline: '2026-09-25 24:00',
+    deadline: '2026-09-26 00:00',
     attachment_count: 2,
     attachments: [
       { name: '挑战杯商业计划书编写模板与评分标准.pdf', size: '1.2 MB' },
@@ -459,9 +460,9 @@ export const INITIAL_TASKS: Task[] = [
     description: '每日坚持 25 分钟深度学习，攻克高频学术长难句，完成打卡后系统自动顺延生成下一周期。',
     category: 'personal',
     priority: 'medium',
-    deadline: `${new Date().toISOString().split('T')[0]} 23:59`,
+    deadline: `${campusDate()} 23:59`,
     is_completed: false,
-    created_at: new Date().toISOString().split('T')[0],
+    created_at: campusDate(),
     auto_tag_label: '习惯打卡',
     auto_tag_icon: 'Target',
     is_recurring: true,

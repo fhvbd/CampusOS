@@ -1,3 +1,4 @@
+import { campusCalendarDate } from '../lib/campusClock';
 import React, { useState, useMemo } from 'react';
 import {
   ResponsiveContainer,
@@ -101,15 +102,15 @@ export const ProfileFocusTaskInsightsSection: React.FC<ProfileFocusTaskInsightsS
 
   // Format Date Helper
   const formatDateKey = (d: Date): string => {
-    const year = d.getFullYear();
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
+    const year = d.getUTCFullYear();
+    const month = String(d.getUTCMonth() + 1).padStart(2, '0');
+    const day = String(d.getUTCDate()).padStart(2, '0');
     return `${year}-${month}-${day}`;
   };
 
   // Build 30-day continuous dataset
   const correlationDataset: DailyCorrelationData[] = useMemo(() => {
-    const now = new Date();
+    const now = campusCalendarDate();
     const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
     const items: DailyCorrelationData[] = [];
 
@@ -183,9 +184,9 @@ export const ProfileFocusTaskInsightsSection: React.FC<ProfileFocusTaskInsightsS
     // Construct 30 continuous days (29 days ago -> today)
     for (let i = 29; i >= 0; i--) {
       const d = new Date(now);
-      d.setDate(now.getDate() - i);
+      d.setUTCDate(now.getUTCDate() - i);
       const dateKey = formatDateKey(d);
-      const dayOfWeekIdx = d.getDay();
+      const dayOfWeekIdx = d.getUTCDay();
       const isWeekend = dayOfWeekIdx === 0 || dayOfWeekIdx === 6;
       const isToday = i === 0;
 
@@ -263,14 +264,14 @@ export const ProfileFocusTaskInsightsSection: React.FC<ProfileFocusTaskInsightsS
       // Efficiency score
       const efficiencyScore = Math.min(100, Math.max(60, Math.round(70 + (completionRate * 0.2) + (totalFocusMins > 60 ? 10 : 0))));
 
-      const month = d.getMonth() + 1;
-      const dayNum = d.getDate();
+      const month = d.getUTCMonth() + 1;
+      const dayNum = d.getUTCDate();
 
       items.push({
         index: 29 - i,
         dateKey,
         dayLabel: `${month}/${dayNum < 10 ? '0' + dayNum : dayNum}`,
-        fullDateLabel: `${d.getFullYear()}年${month}月${dayNum}日`,
+        fullDateLabel: `${d.getUTCFullYear()}年${month}月${dayNum}日`,
         dayOfWeek: weekdays[dayOfWeekIdx],
         isWeekend,
         isToday,

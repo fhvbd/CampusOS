@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { 
   Search, 
   X, 
@@ -24,8 +24,11 @@ interface SearchModalProps {
   onAskAI: (query: string) => void;
 }
 
-export const SearchModal: React.FC<SearchModalProps> = ({
-  isOpen,
+export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, ...props }) => (
+  isOpen ? <SearchModalContent {...props} /> : null
+);
+
+const SearchModalContent: React.FC<Omit<SearchModalProps, 'isOpen'>> = ({
   onClose,
   courses,
   notices,
@@ -34,8 +37,6 @@ export const SearchModal: React.FC<SearchModalProps> = ({
   onSelectNotice,
   onAskAI,
 }) => {
-  if (!isOpen) return null;
-
   const [query, setQuery] = useState('');
 
   const q = query.trim().toLowerCase();

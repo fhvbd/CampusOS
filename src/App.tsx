@@ -1,3 +1,5 @@
+import { showDeferredFeatures } from './lib/featureVisibility';
+import { campusDate, utcDate, getSemesterWeek, normalizeCampusDeadline } from './lib/campusClock';
 import React, { useState, useEffect } from 'react';
 import { 
   TabType, 
@@ -8,7 +10,8 @@ import {
   AppSettings,
   CustomTaskCategory 
 } from './types';
-import { CampusAPI } from './services/api';
+import { LOCAL_STORAGE_STATUS_EVENT, getLocalStorageStatus, recordBackupDownloadRequest } from './lib/localStorageStatus';
+import { CampusAPI, LOCAL_SETTINGS_DEFAULT, LOCAL_USER_DEFAULT } from './services/api';
 import { Header } from './components/Header';
 import { Navigation } from './components/Navigation';
 import { HomeTab } from './components/HomeTab';
@@ -50,12 +53,24 @@ import {
 
 export function App() {
   const [currentTab, setCurrentTab] = useState<TabType>('home');
-  const [user, setUser] = useState<UserProfile>(INITIAL_USER);
-  const [courses, setCourses] = useState<Course[]>(INITIAL_COURSES);
-  const [notices, setNotices] = useState<Notice[]>(INITIAL_NOTICES);
-  const [tasks, setTasks] = useState<Task[]>(INITIAL_TASKS);
-  const [settings, setSettings] = useState<AppSettings>(INITIAL_SETTINGS);
-  const [customCategories, setCustomCategories] = useState<CustomTaskCategory[]>(INITIAL_CUSTOM_CATEGORIES);
+  const [user, setUser] = useState<UserProfile>(LOCAL_USER_DEFAULT);
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [notices, setNotices] = useState<Notice[]>([]);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [storedSettings, setSettings] = useState<AppSettings>(LOCAL_SETTINGS_DEFAULT);
+  const [today, setToday] = useState(() => campusDate());
+  const settings = { ...storedSettings, current_week: getSemesterWeek(storedSettings.semester_start_date, today)?.week ?? 0 };
+
+  useEffect(() => {
+    const updateDay = () => setToday(campusDate());
+    const timer = window.setInterval(updateDay, 15_000);
+    window.addEventListener('focus', updateDay);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', updateDay);
+    };
+  }, []);
+  const [customCategories, setCustomCategories] = useState<CustomTaskCategory[]>([]);
 
   // Modals state
   const [selectedCourse, setSelectedCourse] = useState<Course | null>(null);
@@ -110,6 +125,16 @@ export function App() {
     setTimeout(() => setToastMessage(null), 3000);
   };
 
+  useEffect(() => {
+    const handleWriteFailure = () => {
+      if (!getLocalStorageStatus().ready) {
+        setToastMessage({ text: '本机存储不可写，请检查浏览器的存储设置或剩余空间', type: 'info' });
+      }
+    };
+    window.addEventListener(LOCAL_STORAGE_STATUS_EVENT, handleWriteFailure);
+    return () => window.removeEventListener(LOCAL_STORAGE_STATUS_EVENT, handleWriteFailure);
+  }, []);
+
   // Listen for browser PWA beforeinstallprompt event
   useEffect(() => {
     const handleBeforeInstall = (e: Event) => {
@@ -136,9 +161,7 @@ export function App() {
       setNotices(noticesData);
       setTasks(tasksData);
       setSettings(settingsData);
-      if (categoriesData && categoriesData.length > 0) {
-        setCustomCategories(categoriesData);
-      }
+      setCustomCategories(categoriesData);
     }
     loadData();
   }, []);
@@ -184,12 +207,18 @@ export function App() {
   }, [tasks, settings.notification_alert]);
 
   // Handlers
-  const handleRefreshSync = async () => {
-    const now = new Date();
-    const timeFormatted = `${now.getFullYear()}-${(now.getMonth() + 1).toString().padStart(2, '0')}-${now.getDate().toString().padStart(2, '0')} ${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
-    const updated = await CampusAPI.updateUserProfile({ last_sync_time: timeFormatted, cas_sync_status: 'synced' });
-    setUser(updated);
-    showToast('综合教务系统与校园数据已成功同步！');
+  const handleReloadLocalData = async () => {
+    const [userData, coursesData, noticesData, tasksData, settingsData, categoriesData] = await Promise.all([
+      CampusAPI.getUserProfile(), CampusAPI.getCourses(), CampusAPI.getNotices(),
+      CampusAPI.getTasks(), CampusAPI.getSettings(), CampusAPI.getCustomTaskCategories(),
+    ]);
+    setUser(userData);
+    setCourses(coursesData);
+    setNotices(noticesData);
+    setTasks(tasksData);
+    setSettings(settingsData);
+    setCustomCategories(categoriesData);
+    showToast('已重新读取本机数据', 'info');
   };
 
   const handleSaveCourse = async (course: Course) => {
@@ -227,9 +256,9 @@ export function App() {
       description: `来自通知《${notice.title}》：\n${notice.summary}`,
       category: autoTag.category || initialCategory,
       priority: notice.is_urgent ? 'high' : 'medium',
-      deadline: notice.deadline || '2026-09-10 18:00',
+      deadline: normalizeCampusDeadline(notice.deadline ?? '') ?? campusDate(),
       is_completed: false,
-      created_at: new Date().toISOString().split('T')[0],
+      created_at: campusDate(),
       auto_tag_label: autoTag.label,
       auto_tag_icon: autoTag.iconName,
     };
@@ -325,11 +354,11 @@ export function App() {
       description: shared.description || '',
       category: shared.category || 'homework',
       priority: shared.priority || 'medium',
-      deadline: shared.deadline || `${new Date().toISOString().slice(0, 10)} 23:59`,
+      deadline: shared.deadline || `${campusDate()} 23:59`,
       is_completed: false,
       course_id: shared.course_id || '',
       course_name: shared.course_name || '',
-      created_at: new Date().toISOString().slice(0, 10),
+      created_at: campusDate(),
       estimated_hours: shared.estimated_hours,
       notes: shared.notes || '',
       auto_tag_label: shared.auto_tag_label,
@@ -362,8 +391,8 @@ export function App() {
   };
 
   const handleReorderTasks = async (reorderedTasks: Task[]) => {
-    setTasks(reorderedTasks);
-    await CampusAPI.reorderTasks(reorderedTasks);
+    const updated = await CampusAPI.reorderTasks(reorderedTasks);
+    setTasks(updated);
     showToast('📌 高优待办排序已保存');
   };
 
@@ -376,9 +405,9 @@ export function App() {
       title: finalTitle,
       category: autoTag.category || 'personal',
       priority: 'high',
-      deadline: deadline || `${new Date().toISOString().split('T')[0]} 22:00`,
+      deadline: normalizeCampusDeadline(deadline ?? '') ?? campusDate(),
       is_completed: false,
-      created_at: new Date().toISOString().split('T')[0],
+      created_at: campusDate(),
       auto_tag_label: autoTag.label,
       auto_tag_icon: autoTag.iconName,
     };
@@ -394,7 +423,7 @@ export function App() {
   };
 
   const handleUpdateSettings = async (updatedFields: Partial<AppSettings>) => {
-    const res = await CampusAPI.saveSettings({ ...settings, ...updatedFields });
+    const res = await CampusAPI.saveSettings({ ...storedSettings, ...updatedFields });
     setSettings(res);
     showToast('系统设置已更新');
   };
@@ -451,12 +480,13 @@ export function App() {
     const jsonString = JSON.stringify(backup, null, 2);
     const blob = new Blob([jsonString], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
-    const fileName = `CampusOS_Backup_${user.student_id}_${new Date().toISOString().split('T')[0]}.json`;
+    const fileName = `CampusOS_Backup_${user.student_id}_${utcDate(new Date())}.json`;
     const a = document.createElement('a');
     a.href = url;
     a.download = fileName;
     a.click();
     URL.revokeObjectURL(url);
+    recordBackupDownloadRequest(backup.exported_at);
     showToast(`已成功导出 ${courses.length} 门课程、${tasks.length} 项待办至 ${fileName}`);
   };
 
@@ -523,7 +553,6 @@ export function App() {
         settings={settings}
         unreadNoticeCount={unreadNoticeCount}
         pendingTaskCount={pendingTaskCount}
-        onRefreshSync={handleRefreshSync}
         onOpenSearch={() => setIsSearchModalOpen(true)}
         onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
         onOpenPwaModal={() => setIsPwaModalOpen(true)}
@@ -696,7 +725,7 @@ export function App() {
       />
 
       <NoticeDetailModal
-        notice={selectedNotice}
+        notice={selectedNotice && (notices.find(notice => notice.id === selectedNotice.id) ?? selectedNotice)}
         isOpen={isNoticeModalOpen}
         onClose={() => setIsNoticeModalOpen(false)}
         onToggleStar={handleToggleNoticeStar}
@@ -758,7 +787,7 @@ export function App() {
         }}
         onOpenSearch={() => setIsSearchModalOpen(true)}
         onOpenPwaModal={() => setIsPwaModalOpen(true)}
-        onRefreshSync={handleRefreshSync}
+        onReloadLocalData={handleReloadLocalData}
         onExportBackup={handleExportBackupDirectly}
         onOpenImport={() => {
           setCurrentTab('profile');
@@ -775,14 +804,14 @@ export function App() {
       />
 
       {/* AI Group Message Todo Extractor Modal */}
-      <GroupMessageTodoModal
+      {showDeferredFeatures && <GroupMessageTodoModal
         isOpen={isGroupMessageModalOpen}
         onClose={() => setIsGroupMessageModalOpen(false)}
         onImportToTasks={async (task) => {
           await handleSaveTask(task);
         }}
         showToast={showToast}
-      />
+      />}
 
       {/* PWA Immersion & Desktop Installation Modal */}
       <PwaModal

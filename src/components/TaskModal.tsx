@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import { campusDate, addCampusDays, campusWeekday, campusDeadlineDate, normalizeCampusDeadline } from '../lib/campusClock';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { 
   X, 
   CheckSquare, 
@@ -66,11 +67,14 @@ interface TaskModalProps {
   onStartTaskFocus?: (task: Task) => void;
 }
 
-export const TaskModal: React.FC<TaskModalProps> = ({
+export const TaskModal: React.FC<TaskModalProps> = ({ isOpen, ...props }) => (
+  isOpen ? <TaskModalContent key={props.task ? 'task:' + props.task.id : 'new'} {...props} /> : null
+);
+
+const TaskModalContent: React.FC<Omit<TaskModalProps, 'isOpen'>> = ({
   task,
   courses,
   tasks = [],
-  isOpen,
   onClose,
   onSave,
   customCategories: externalCustomCategories,
@@ -80,17 +84,13 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   onFilterByTag,
   onStartTaskFocus,
 }) => {
-  if (!isOpen) return null;
-
   // Local fallback state if categories are not passed from parent
   const [internalCategories, setInternalCategories] = useState<CustomTaskCategory[]>(INITIAL_CUSTOM_CATEGORIES);
 
   useEffect(() => {
     if (!externalCustomCategories) {
       CampusAPI.getCustomTaskCategories().then(data => {
-        if (data && data.length > 0) {
-          setInternalCategories(data);
-        }
+        setInternalCategories(data);
       });
     }
   }, [externalCustomCategories]);
@@ -104,11 +104,11 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       description: '',
       category: 'homework',
       priority: 'medium',
-      deadline: `${new Date().toISOString().split('T')[0]} 23:59`,
+      deadline: campusDate(),
       is_completed: false,
       course_id: '',
       course_name: '',
-      created_at: new Date().toISOString().split('T')[0],
+      created_at: campusDate(),
       custom_category_id: '',
       custom_category_name: '',
       project_tag: '',
@@ -151,20 +151,12 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   };
 
   // Specific Due Date & Due Time States
-  const parseInitialDeadlines = () => {
-    const raw = task?.deadline || `${new Date().toISOString().split('T')[0]} 23:59`;
-    if (raw.includes(' ')) {
-      const parts = raw.split(' ');
-      return { date: parts[0], time: parts[1], specific: parts[1] !== '23:59' };
-    }
-    return { date: raw, time: '23:59', specific: false };
-  };
-
-  const initialD = parseInitialDeadlines();
-  const [dueDate, setDueDate] = useState<string>(initialD.date);
-  const [dueTime, setDueTime] = useState<string>(initialD.time);
-  const [hasSpecificTime, setHasSpecificTime] = useState<boolean>(initialD.specific);
-  const [isManualTextMode, setIsManualTextMode] = useState<boolean>(false);
+  const initialDeadline = normalizeCampusDeadline(task?.deadline ?? '');
+  const [initialDate, initialTime] = (initialDeadline ?? campusDate()).split(' ');
+  const [dueDate, setDueDate] = useState<string>(initialDate);
+  const [dueTime, setDueTime] = useState<string>(initialTime?.slice(0, 5) ?? '23:59');
+  const [hasSpecificTime, setHasSpecificTime] = useState<boolean>(Boolean(initialTime));
+  const [isManualTextMode, setIsManualTextMode] = useState(() => Boolean(task?.deadline && !initialDeadline));
 
   // Recurring Task States (Daily, Weekly, Monthly for repeating coursework & habits)
   const [isRecurring, setIsRecurring] = useState<boolean>(task?.is_recurring || false);
@@ -184,65 +176,9 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   const [focusHistoryRefreshKey, setFocusHistoryRefreshKey] = useState<number>(0);
   const [isGeneratingSubtasks, setIsGeneratingSubtasks] = useState<boolean>(false);
   const [proposedSubtasks, setProposedSubtasks] = useState<ProposedSubTaskItem[]>([]);
+  const closeTimer = useRef<number | undefined>(undefined);
 
-  // Sync formData and due times whenever modal opens or active task changes
-  useEffect(() => {
-    if (isOpen) {
-      setProposedSubtasks([]);
-      setIsGeneratingSubtasks(false);
-      if (task) {
-        setFormData(task);
-        setIsCategoryManuallySet(true);
-        setIsRecurring(task.is_recurring || false);
-        setRecurrencePattern(task.recurrence_pattern || 'daily');
-        setRecurrenceInterval(task.recurrence_interval || 1);
-        setRecurrenceDaysOfWeek(task.recurrence_days_of_week || []);
-        setIsWeeklyGoal(task.is_weekly_goal || (task.tags?.includes('weekly-goal') ?? false));
-        setFocusReminderEnabled(task.focus_reminder_enabled ?? true);
-        setSubtasks(task.subtasks ? [...task.subtasks] : []);
-        setNewSubtaskTitle('');
-        const raw = task.deadline || `${new Date().toISOString().split('T')[0]} 23:59`;
-        if (raw.includes(' ')) {
-          const parts = raw.split(' ');
-          setDueDate(parts[0]);
-          setDueTime(parts[1]);
-          setHasSpecificTime(parts[1] !== '23:59');
-        } else {
-          setDueDate(raw);
-          setDueTime('23:59');
-          setHasSpecificTime(false);
-        }
-      } else {
-        setFormData({
-          id: `t_${Date.now()}`,
-          title: '',
-          description: '',
-          category: 'homework',
-          priority: 'medium',
-          deadline: `${new Date().toISOString().split('T')[0]} 23:59`,
-          is_completed: false,
-          course_id: '',
-          course_name: '',
-          created_at: new Date().toISOString().split('T')[0],
-          custom_category_id: '',
-          custom_category_name: '',
-          project_tag: '',
-        });
-        setIsCategoryManuallySet(false);
-        setIsRecurring(false);
-        setRecurrencePattern('daily');
-        setRecurrenceInterval(1);
-        setRecurrenceDaysOfWeek([]);
-        setIsWeeklyGoal(false);
-        setFocusReminderEnabled(true);
-        setSubtasks([]);
-        setNewSubtaskTitle('');
-        setDueDate(new Date().toISOString().split('T')[0]);
-        setDueTime('23:59');
-        setHasSpecificTime(false);
-      }
-    }
-  }, [task, isOpen]);
+  useEffect(() => () => window.clearTimeout(closeTimer.current), []);
 
   const handleAddSubtask = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -328,7 +264,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
     setDueDate(newDate);
     setDueTime(newTime);
     setHasSpecificTime(specific);
-    const combined = specific ? `${newDate} ${newTime}` : `${newDate} 23:59`;
+    const combined = specific && newTime ? newDate + ' ' + newTime : newDate;
     setFormData(prev => ({
       ...prev,
       deadline: combined,
@@ -337,23 +273,12 @@ export const TaskModal: React.FC<TaskModalProps> = ({
 
   // Quick date presets
   const getDatePreset = (type: 'today' | 'tomorrow' | 'friday' | 'monday'): string => {
-    const d = new Date();
-    if (type === 'today') {
-      return d.toISOString().split('T')[0];
-    } else if (type === 'tomorrow') {
-      const tomorrow = new Date(d.getTime() + 86400000);
-      return tomorrow.toISOString().split('T')[0];
-    } else if (type === 'friday') {
-      const day = d.getDay();
-      const diff = day <= 5 ? 5 - day : 5 - day + 7;
-      const fri = new Date(d.getTime() + diff * 86400000);
-      return fri.toISOString().split('T')[0];
-    } else {
-      const day = d.getDay();
-      const diff = day === 0 ? 1 : 8 - day;
-      const mon = new Date(d.getTime() + diff * 86400000);
-      return mon.toISOString().split('T')[0];
-    }
+    const today = campusDate();
+    const weekday = campusWeekday(today);
+    if (type === 'tomorrow') return addCampusDays(today, 1);
+    if (type === 'friday') return addCampusDays(today, (5 - weekday + 7) % 7);
+    if (type === 'monday') return addCampusDays(today, 8 - weekday);
+    return today;
   };
 
   const showNotice = (msg: string) => {
@@ -446,7 +371,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       iconName: newCatIcon,
       course_id: newCatType === 'course' ? newCatCourseId : undefined,
       course_name: linkedCourseName,
-      created_at: new Date().toISOString().split('T')[0],
+      created_at: campusDate(),
     };
 
     if (externalOnSaveCategory) {
@@ -513,7 +438,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
           course_name: course.course_name,
           color: course.color === 'emerald' ? 'emerald' : course.color === 'purple' ? 'purple' : 'blue',
           iconName: 'BookOpen',
-          created_at: new Date().toISOString().split('T')[0],
+          created_at: campusDate(),
         };
         if (externalOnSaveCategory) {
           externalOnSaveCategory(newCat);
@@ -535,6 +460,11 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.title?.trim()) return;
+    const deadline = normalizeCampusDeadline(formData.deadline || campusDate());
+    if (!deadline) {
+      showNotice('请输入有效的截止日期和时间');
+      return;
+    }
 
     const selectedCourse = courses.find(c => c.id === formData.course_id);
     const finalTag = detectTaskAutoTag(formData.title.trim(), formData.category);
@@ -545,11 +475,11 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       description: formData.description || '',
       category: formData.category || finalTag.category || 'homework',
       priority: formData.priority || 'medium',
-      deadline: formData.deadline || `${new Date().toISOString().split('T')[0]} 23:59`,
+      deadline,
       is_completed: formData.is_completed || false,
       course_id: formData.course_id,
       course_name: selectedCourse ? selectedCourse.course_name : formData.course_name,
-      created_at: formData.created_at || new Date().toISOString().split('T')[0],
+      created_at: formData.created_at || campusDate(),
       auto_tag_label: finalTag.label,
       auto_tag_icon: finalTag.iconName,
       custom_category_id: formData.custom_category_id,
@@ -560,6 +490,9 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       recurrence_pattern: isRecurring ? recurrencePattern : 'none',
       recurrence_interval: isRecurring ? Math.max(1, recurrenceInterval) : 1,
       recurrence_days_of_week: isRecurring && recurrenceDaysOfWeek.length > 0 ? recurrenceDaysOfWeek : undefined,
+      recurrence_month_day: isRecurring && recurrencePattern === 'monthly' &&
+        campusDeadlineDate(formData.deadline) === campusDeadlineDate(task?.deadline)
+        ? task?.recurrence_month_day : undefined,
       parent_recurring_id: formData.parent_recurring_id,
       recurrence_streak: formData.recurrence_streak || 0,
       is_weekly_goal: isWeeklyGoal,
@@ -601,11 +534,11 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       description: formData.description || '',
       category: formData.category || finalTag.category || 'homework',
       priority: formData.priority || 'medium',
-      deadline: formData.deadline || `${new Date().toISOString().split('T')[0]} 23:59`,
+      deadline: normalizeCampusDeadline(formData.deadline || campusDate()) ?? campusDate(),
       is_completed: true,
       course_id: formData.course_id,
       course_name: selectedCourse ? selectedCourse.course_name : formData.course_name,
-      created_at: formData.created_at || new Date().toISOString().split('T')[0],
+      created_at: formData.created_at || campusDate(),
       auto_tag_label: finalTag.label,
       auto_tag_icon: finalTag.iconName,
       custom_category_id: formData.custom_category_id,
@@ -616,6 +549,9 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       recurrence_pattern: isRecurring ? recurrencePattern : 'none',
       recurrence_interval: isRecurring ? Math.max(1, recurrenceInterval) : 1,
       recurrence_days_of_week: isRecurring && recurrenceDaysOfWeek.length > 0 ? recurrenceDaysOfWeek : undefined,
+      recurrence_month_day: isRecurring && recurrencePattern === 'monthly' &&
+        campusDeadlineDate(formData.deadline) === campusDeadlineDate(task?.deadline)
+        ? task?.recurrence_month_day : undefined,
       parent_recurring_id: formData.parent_recurring_id,
       recurrence_streak: (formData.recurrence_streak || 0) + 1,
       is_weekly_goal: isWeeklyGoal,
@@ -627,7 +563,8 @@ export const TaskModal: React.FC<TaskModalProps> = ({
 
     onSave(completedTask);
     showNotice(`🎉 专注时长 ${durationMinutes} 分钟已结算，待办与执行步骤已自动完成！`);
-    setTimeout(() => {
+    window.clearTimeout(closeTimer.current);
+    closeTimer.current = window.setTimeout(() => {
       onClose();
     }, 1200);
   };
@@ -645,11 +582,11 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       description: formData.description || '',
       category: formData.category || finalTag.category || 'homework',
       priority: formData.priority || 'medium',
-      deadline: formData.deadline || `${new Date().toISOString().split('T')[0]} 23:59`,
+      deadline: normalizeCampusDeadline(formData.deadline || campusDate()) ?? campusDate(),
       is_completed: formData.is_completed || false,
       course_id: formData.course_id,
       course_name: selectedCourse ? selectedCourse.course_name : formData.course_name,
-      created_at: formData.created_at || new Date().toISOString().split('T')[0],
+      created_at: formData.created_at || campusDate(),
       auto_tag_label: finalTag.label,
       auto_tag_icon: finalTag.iconName,
       custom_category_id: formData.custom_category_id,
@@ -660,6 +597,9 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       recurrence_pattern: isRecurring ? recurrencePattern : 'none',
       recurrence_interval: isRecurring ? Math.max(1, recurrenceInterval) : 1,
       recurrence_days_of_week: isRecurring && recurrenceDaysOfWeek.length > 0 ? recurrenceDaysOfWeek : undefined,
+      recurrence_month_day: isRecurring && recurrencePattern === 'monthly' &&
+        campusDeadlineDate(formData.deadline) === campusDeadlineDate(task?.deadline)
+        ? task?.recurrence_month_day : undefined,
       parent_recurring_id: formData.parent_recurring_id,
       recurrence_streak: formData.recurrence_streak || 0,
       is_weekly_goal: isWeeklyGoal,
@@ -1280,7 +1220,20 @@ export const TaskModal: React.FC<TaskModalProps> = ({
 
               <button
                 type="button"
-                onClick={() => setIsManualTextMode(!isManualTextMode)}
+                onClick={() => {
+                  if (isManualTextMode) {
+                    const deadline = normalizeCampusDeadline(formData.deadline || campusDate());
+                    if (!deadline) {
+                      showNotice('请输入有效的截止日期和时间');
+                      return;
+                    }
+                    const [date, time] = deadline.split(' ');
+                    setDueDate(date);
+                    setDueTime(time?.slice(0, 5) ?? '23:59');
+                    setHasSpecificTime(Boolean(time));
+                  }
+                  setIsManualTextMode(!isManualTextMode);
+                }}
                 className="text-[10px] text-slate-400 hover:text-indigo-600 font-medium cursor-pointer underline"
               >
                 {isManualTextMode ? '返回组件选择器' : '自定义文本格式'}

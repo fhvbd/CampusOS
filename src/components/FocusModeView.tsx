@@ -1,3 +1,5 @@
+import { showDeferredFeatures } from '../lib/featureVisibility';
+import { campusDate } from '../lib/campusClock';
 import React, { useState, useMemo, useEffect } from 'react';
 import {
   ResponsiveContainer,
@@ -246,7 +248,7 @@ export const FocusModeView: React.FC<FocusModeViewProps> = ({
 
   // Today's total accumulated focus minutes across all sessions
   const todayTotalFocusMinutes = useMemo(() => {
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = campusDate();
     let mins = 0;
     try {
       const raw = localStorage.getItem('campus_os_pomodoro_stats_v2');
@@ -349,11 +351,11 @@ export const FocusModeView: React.FC<FocusModeViewProps> = ({
       title: newTaskTitle.trim(),
       category: 'homework',
       priority: 'high',
-      deadline: `${new Date().toISOString().split('T')[0]} 22:00`,
+      deadline: `${campusDate()} 22:00`,
       is_completed: false,
       course_id: courseObj?.id,
       course_name: courseObj?.course_name,
-      created_at: new Date().toISOString().split('T')[0],
+      created_at: campusDate(),
       auto_tag_label: autoTag.label,
       auto_tag_icon: autoTag.iconName,
     };
@@ -497,7 +499,7 @@ export const FocusModeView: React.FC<FocusModeViewProps> = ({
             />
 
             {/* Mood Board Button */}
-            <button
+            {showDeferredFeatures && <button
               onClick={() => setIsMoodBoardOpen(true)}
               className="flex items-center gap-2 px-3.5 py-2.5 rounded-2xl bg-linear-to-r from-indigo-600 via-purple-600 to-pink-600 hover:from-indigo-700 hover:via-purple-700 hover:to-pink-700 text-white text-xs font-black shadow-md shadow-indigo-500/20 border border-white/20 transition-all cursor-pointer active:scale-95"
               title="打开专注情绪画板 (自选背景音景与视觉美学)"
@@ -505,7 +507,7 @@ export const FocusModeView: React.FC<FocusModeViewProps> = ({
               <Palette className="h-3.5 w-3.5 text-white" />
               <span>情绪画板 (Mood Board)</span>
               <Sparkles className="h-3 w-3 text-amber-300 animate-pulse" />
-            </button>
+            </button>}
 
             <button
               onClick={onExitFocusMode}
@@ -549,10 +551,10 @@ export const FocusModeView: React.FC<FocusModeViewProps> = ({
           />
 
           {/* Focus Music Soundscape Player */}
-          <FocusMusicPlayer />
+          {showDeferredFeatures && <FocusMusicPlayer />}
 
           {/* Mood Board Quick Access Card */}
-          <div className="glass-panel rounded-3xl p-4 sm:p-5 shadow-sm border border-white/80 bg-linear-to-r from-indigo-50/70 via-purple-50/50 to-pink-50/60 flex items-center justify-between gap-4">
+          {showDeferredFeatures && <div className="glass-panel rounded-3xl p-4 sm:p-5 shadow-sm border border-white/80 bg-linear-to-r from-indigo-50/70 via-purple-50/50 to-pink-50/60 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <div className="h-10 w-10 rounded-2xl bg-linear-to-tr from-indigo-600 to-purple-600 text-white flex items-center justify-center font-bold shadow-md shadow-indigo-500/20 shrink-0">
                 <Palette className="h-5 w-5" />
@@ -578,7 +580,7 @@ export const FocusModeView: React.FC<FocusModeViewProps> = ({
               <Sparkles className="h-3.5 w-3.5 text-amber-500" />
               <span>调配情绪</span>
             </button>
-          </div>
+          </div>}
 
           {/* Ambient Sound Selection Panel (Native Web Audio API Synthesis) */}
           <AmbientSoundPanel />
@@ -965,10 +967,10 @@ export const FocusModeView: React.FC<FocusModeViewProps> = ({
       </div>
 
       {/* 3. Global Focus Leaderboard: Campus-wide peer comparison via CampusAPI */}
-      <GlobalFocusLeaderboard
+      {showDeferredFeatures && <GlobalFocusLeaderboard
         refreshTrigger={historyRefreshTrigger}
         currentUserMinutes={todayTotalFocusMinutes}
-      />
+      />}
 
       {/* 4. Session History Section: Completed Focus Sessions, Total Duration & Efficiency Scores */}
       <FocusSessionHistory
@@ -979,12 +981,12 @@ export const FocusModeView: React.FC<FocusModeViewProps> = ({
       />
 
       {/* 4.5. Focus Mode Mood Board Modal */}
-      <FocusMoodBoardModal
+      {showDeferredFeatures && <FocusMoodBoardModal
         isOpen={isMoodBoardOpen}
         onClose={() => setIsMoodBoardOpen(false)}
         currentAmbience={ambienceTheme}
         onSelectAmbience={handleSelectAmbience}
-      />
+      />}
 
       {/* 5. Subtle Pomodoro-style 5-Minute Stretch Break Toast */}
       <StretchBreakToast

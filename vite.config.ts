@@ -5,9 +5,10 @@ import tailwindcss from '@tailwindcss/vite';
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  build: { outDir: 'dist/client', sourcemap: false },
   server: {
-    host: '0.0.0.0',
+    host: '127.0.0.1',
     port: 3000,
-    allowedHosts: true,
+    allowedHosts: ['localhost', '127.0.0.1'],
   }
 });

@@ -1,3 +1,4 @@
+import { campusTime } from '../lib/campusClock';
 import { Task, Course, UserProfile, AppSettings } from '../types';
 import { CampusAPI } from './api';
 
@@ -131,7 +132,7 @@ function parseAIResponseToPlan(
 
   return {
     id: `plan_${Date.now()}`,
-    generatedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    generatedAt: campusTime(),
     mode,
     modeLabel: modeLabels[mode],
     summaryQuote: 'Gemini 已精准编排各高优任务与课程截止点，遵循认知精力波动曲线合理分配专注区间。',
@@ -195,7 +196,7 @@ ${blocks.map(b => `| **${b.dayLabel}** | \`${b.timeSlot}\` | ${b.periodName} | $
 
   return {
     id: `plan_${Date.now()}`,
-    generatedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    generatedAt: campusTime(),
     mode,
     modeLabel: modeLabels[mode],
     summaryQuote: '基于多维待办优先级与课程日程交叉分析，为您定制的精力自适应学习规划方案。',

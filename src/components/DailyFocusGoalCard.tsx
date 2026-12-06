@@ -1,3 +1,4 @@
+import { campusDate } from '../lib/campusClock';
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Target, 
@@ -47,7 +48,7 @@ export const DailyFocusGoalCard: React.FC<DailyFocusGoalCardProps> = ({
 
   // 2. Today's accumulated focus minutes
   const [todayFocusMinutes, setTodayFocusMinutes] = useState<number>(() => {
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = campusDate();
     try {
       const raw = localStorage.getItem(STORAGE_KEY_STATS);
       if (raw) {
@@ -66,7 +67,7 @@ export const DailyFocusGoalCard: React.FC<DailyFocusGoalCardProps> = ({
 
   // Reload stats whenever trigger changes
   useEffect(() => {
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = campusDate();
     try {
       const raw = localStorage.getItem(STORAGE_KEY_STATS);
       if (raw) {
@@ -99,7 +100,7 @@ export const DailyFocusGoalCard: React.FC<DailyFocusGoalCardProps> = ({
 
   // Quick manual adjustment for current total focus minutes
   const handleAddTodayMinutes = (delta: number) => {
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = campusDate();
     const newTotal = Math.max(0, todayFocusMinutes + delta);
     setTodayFocusMinutes(newTotal);
     try {

@@ -1,24 +1,52 @@
 import express from 'express';
 import cors from 'cors';
-import path from 'path';
-import { createServer as createViteServer } from 'vite';
+import path from 'node:path';
+import { createServer as createHttpServer } from 'node:http';
 import { GoogleGenAI } from '@google/genai';
-import { INITIAL_USER, INITIAL_COURSES, INITIAL_NOTICES, INITIAL_TASKS, INITIAL_SETTINGS } from './src/mockData';
 
 const app = express();
-const PORT = 3000;
+const HOST = '127.0.0.1';
+const PORT = Number(process.env.PORT || 3000);
+const production = process.env.NODE_ENV === 'production';
 
-app.use(cors());
-app.use(express.json());
+if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
+  throw new Error('PORT 必须是 1 至 65535 之间的整数');
+}
 
-// In-Memory state for server (ephemeral)
-let userProfile = { ...INITIAL_USER };
-let courses = [...INITIAL_COURSES];
-let notices = [...INITIAL_NOTICES];
-let tasks = [...INITIAL_TASKS];
-let settings = { ...INITIAL_SETTINGS };
+const allowedHosts = ['localhost', HOST];
+const allowedOrigins = new Set(allowedHosts.map(host => new URL('http://' + host + ':' + PORT).origin));
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  const origin = req.get('Origin');
+  if (!allowedHosts.includes(req.hostname) || (origin && !allowedOrigins.has(origin))) {
+    return res.status(403).json({ error: '仅允许本机站点访问' });
+  }
+  next();
+});
+app.use(cors({
+  origin: (origin, callback) => callback(null, Boolean(origin && allowedOrigins.has(origin))),
+  methods: ['GET', 'POST'],
+  allowedHeaders: ['Content-Type'],
+}));
 
-// Lazy initialize Gemini API client
+// 服务只监听本机，AI 请求共享单一计数窗口，可覆盖不同本机标签页。
+let aiWindowStarted = 0;
+let aiRequestCount = 0;
+app.use('/api/ai/chat', (req, res, next) => {
+  const now = Date.now();
+  if (now - aiWindowStarted >= 60_000) {
+    aiWindowStarted = now;
+    aiRequestCount = 0;
+  }
+  if (aiRequestCount >= 30) {
+    res.set('Retry-After', String(Math.ceil((60_000 - (now - aiWindowStarted)) / 1000)));
+    return res.status(429).json({ error: '请求过于频繁，请稍后再试' });
+  }
+  aiRequestCount++;
+  next();
+}, express.json({ limit: '128kb' }));
+
+// 只有 AI 请求会使用服务端处理，校园业务数据由浏览器保存。
 let aiClient: GoogleGenAI | null = null;
 function getAI(): GoogleGenAI | null {
   if (!aiClient && process.env.GEMINI_API_KEY) {
@@ -27,37 +55,16 @@ function getAI(): GoogleGenAI | null {
   return aiClient;
 }
 
-// API Routes
-// 1. Health check
-app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', time: new Date().toISOString() });
+
+app.get('/api/health', (_req, res) => {
+  res.json({ status: 'ok', mode: production ? 'production' : 'development', time: new Date().toISOString() });
 });
 
-// 2. Auth Login
-app.post('/api/auth/login', (req, res) => {
-  const { student_id } = req.body;
-  res.json({
-    code: 200,
-    message: 'success',
-    data: {
-      token: `jwt_token_${student_id || '20260001'}_${Date.now()}`,
-    },
-  });
-});
-
-// 3. User Profile
-app.get('/api/user/profile', (req, res) => {
-  res.json(userProfile);
-});
-
-app.put('/api/user/profile', (req, res) => {
-  userProfile = { ...userProfile, ...req.body };
-  res.json(userProfile);
-});
-
-// 4. AI Chat / Study Assistant
 app.post('/api/ai/chat', async (req, res) => {
-  const { message, context } = req.body;
+  const message: unknown = req.body?.message;
+  if (typeof message !== 'string' || !message.trim()) {
+    return res.status(400).json({ error: '请输入有效消息' });
+  }
 
   const ai = getAI();
   if (ai) {
@@ -82,8 +89,8 @@ app.post('/api/ai/chat', async (req, res) => {
         reply: replyText,
         suggested_actions: ['制定本周复习计划', '提炼高等数学重点考点', '查看最新教务通知'],
       });
-    } catch (err: any) {
-      console.warn('[Gemini API Proxy Error]', err.message);
+    } catch (err: unknown) {
+      console.warn('[Gemini API Proxy Error]', err instanceof Error ? err.message : err);
     }
   }
 
@@ -114,90 +121,32 @@ app.post('/api/ai/chat', async (req, res) => {
   });
 });
 
-// 5. Courses
-app.get('/api/course/list', (req, res) => {
-  res.json(courses);
-});
-
-app.post('/api/course/save', (req, res) => {
-  const course = req.body;
-  const index = courses.findIndex(c => c.id === course.id);
-  if (index >= 0) {
-    courses[index] = course;
-  } else {
-    courses.push(course);
-  }
-  res.json({ success: true, courses });
-});
-
-app.delete('/api/course/delete/:id', (req, res) => {
-  const { id } = req.params;
-  courses = courses.filter(c => c.id !== id);
-  res.json({ success: true, courses });
-});
-
-// 6. Notices
-app.get('/api/notice/list', (req, res) => {
-  res.json(notices);
-});
-
-app.post('/api/notice/read/:id', (req, res) => {
-  const { id } = req.params;
-  notices = notices.map(n => n.id === id ? { ...n, is_read: true } : n);
-  res.json({ success: true, notices });
-});
-
-// 7. Tasks
-app.get('/api/task/list', (req, res) => {
-  res.json(tasks);
-});
-
-app.post('/api/task/create', (req, res) => {
-  const task = req.body;
-  const index = tasks.findIndex(t => t.id === task.id);
-  if (index >= 0) {
-    tasks[index] = task;
-  } else {
-    tasks = [task, ...tasks];
-  }
-  res.json({ success: true, tasks });
-});
-
-app.delete('/api/task/delete/:id', (req, res) => {
-  const { id } = req.params;
-  tasks = tasks.filter(t => t.id !== id);
-  res.json({ success: true, tasks });
-});
-
-// 8. Settings
-app.get('/api/settings', (req, res) => {
-  res.json(settings);
-});
-
-app.put('/api/settings', (req, res) => {
-  settings = { ...settings, ...req.body };
-  res.json(settings);
-});
+app.use('/api', (_req, res) => res.status(404).json({ error: '接口不存在' }));
 
 async function startServer() {
-  // Vite integration in development
-  if (process.env.NODE_ENV !== 'production') {
+  const httpServer = createHttpServer(app);
+  if (production) {
+    const clientPath = path.resolve(__dirname, '../client');
+    app.use(express.static(clientPath));
+    app.get('*', (req, res) => {
+      if (!req.accepts('html') || path.extname(req.path)) return res.sendStatus(404);
+      return res.sendFile(path.join(clientPath, 'index.html'));
+    });
+  } else {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true, host: '0.0.0.0', port: 3000, allowedHosts: true },
+      server: { middlewareMode: true, host: HOST, port: PORT, allowedHosts, hmr: { server: httpServer } },
       appType: 'spa',
     });
     app.use(vite.middlewares);
-  } else {
-    const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
-    });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`[CampusOS] Server running on http://0.0.0.0:${PORT}`);
+  httpServer.listen(PORT, HOST, () => {
+    console.log('[CampusOS] ' + (production ? 'production' : 'development') + ' http://' + HOST + ':' + PORT);
   });
 }
 
-startServer();
+startServer().catch(error => {
+  console.error('[CampusOS] 启动失败', error);
+  process.exitCode = 1;
+});

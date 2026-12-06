@@ -1,3 +1,4 @@
+import { campusDate, campusTime } from '../lib/campusClock';
 import { SessionSummaryData } from './sessionSummaryAI';
 import {
   checkAndEmitNewlyUnlockedMilestones,
@@ -185,8 +186,8 @@ export const PomodoroHistoryService = {
   addRecordFromSummary: (summary: SessionSummaryData): PomodoroHistoryRecord[] => {
     const records = PomodoroHistoryService.getHistory();
     const now = new Date();
-    const todayStr = now.toISOString().split('T')[0];
-    const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const todayStr = campusDate(now);
+    const timeStr = campusTime(now);
 
     const taskCount = summary.tasksRecap.completedTasks?.length || 0;
     const calculatedScore = Math.min(99, Math.max(80, 85 + taskCount * 5 + (summary.durationMinutes >= 45 ? 5 : 2)));
@@ -236,8 +237,8 @@ export const PomodoroHistoryService = {
   }): PomodoroHistoryRecord[] => {
     const records = PomodoroHistoryService.getHistory();
     const now = new Date();
-    const todayStr = now.toISOString().split('T')[0];
-    const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const todayStr = campusDate(now);
+    const timeStr = campusTime(now);
     const score = params.efficiencyScore ?? Math.min(99, Math.max(78, 85 + (params.completedTasks?.length || 0) * 5));
 
     const newRecord: PomodoroHistoryRecord = {
@@ -270,9 +271,9 @@ export const PomodoroHistoryService = {
       const targetId =
         newRecord.durationMinutes >= 45
           ? 'deep_work_master'
-          : now.getHours() < 11
+          : Number(timeStr.slice(0, 2)) < 11
             ? 'early_bird'
-            : now.getHours() >= 18
+            : Number(timeStr.slice(0, 2)) >= 18
               ? 'night_owl'
               : 'deep_work_master';
       const badge = evaluated.badges.find(b => b.id === targetId);

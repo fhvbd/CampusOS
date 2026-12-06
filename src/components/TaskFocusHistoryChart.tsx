@@ -1,3 +1,4 @@
+import { campusCalendarDate } from '../lib/campusClock';
 import React, { useMemo, useState } from 'react';
 import {
   ResponsiveContainer,
@@ -48,21 +49,21 @@ export const TaskFocusHistoryChart: React.FC<TaskFocusHistoryChartProps> = ({
   const [exportStatus, setExportStatus] = useState<'idle' | 'generating' | 'done'>('idle');
 
   const { dailyData, totalMinutes, totalSessions, dailyAverage } = useMemo(() => {
-    const now = new Date();
+    const now = campusCalendarDate();
     const buckets: DailyFocusBucket[] = [];
 
     for (let i = 6; i >= 0; i--) {
-      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
-      const yyyy = d.getFullYear();
-      const mm = String(d.getMonth() + 1).padStart(2, '0');
-      const dd = String(d.getDate()).padStart(2, '0');
+      const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - i));
+      const yyyy = d.getUTCFullYear();
+      const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+      const dd = String(d.getUTCDate()).padStart(2, '0');
       const dateKey = `${yyyy}-${mm}-${dd}`;
-      const weekday = WEEKDAY_NAMES[d.getDay()];
+      const weekday = WEEKDAY_NAMES[d.getUTCDay()];
 
       buckets.push({
         dateKey,
-        label: i === 0 ? '今日' : `${d.getMonth() + 1}/${d.getDate()}`,
-        fullDate: `${d.getMonth() + 1}月${d.getDate()}日 (${weekday})`,
+        label: i === 0 ? '今日' : `${d.getUTCMonth() + 1}/${d.getUTCDate()}`,
+        fullDate: `${d.getUTCMonth() + 1}月${d.getUTCDate()}日 (${weekday})`,
         minutes: 0,
         sessions: 0,
         isToday: i === 0,

@@ -1,3 +1,4 @@
+import { campusTime } from '../lib/campusClock';
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Activity, 
@@ -141,7 +142,7 @@ export const FiftyMinuteBreakActivityCard: React.FC<FiftyMinuteBreakActivityCard
                 <Moon className="h-3 w-3" />
               )}
               <span>{timePeriod.label}</span>
-              <span className="opacity-80 font-mono font-normal">({now.getHours().toString().padStart(2, '0')}:{now.getMinutes().toString().padStart(2, '0')})</span>
+              <span className="opacity-80 font-mono font-normal">({campusTime(now)})</span>
             </span>
 
             {/* Test Trigger Button */}

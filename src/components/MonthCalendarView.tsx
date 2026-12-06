@@ -1,3 +1,4 @@
+import { campusCalendarDate, campusDate, campusDeadlineDate, getSemesterWeek, normalizeCampusDeadline, utcDate } from '../lib/campusClock';
 import React, { useState, useMemo, useEffect } from 'react';
 import { 
   ChevronLeft, 
@@ -66,7 +67,7 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
 }) => {
   // Current displayed Month & Year (Default to current semester / today)
   const initialDate = useMemo(() => {
-    const d = new Date();
+    const d = campusCalendarDate();
     if (settings.semester_start_date) {
       const semDate = new Date(settings.semester_start_date);
       if (Math.abs(d.getTime() - semDate.getTime()) > 1000 * 60 * 60 * 24 * 365) {
@@ -79,7 +80,7 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
   const [currentDate, setCurrentDate] = useState<Date>(initialDate);
   const [subViewMode, setSubViewMode] = useState<'calendar' | 'list'>('calendar');
   const [selectedDayStr, setSelectedDayStr] = useState<string>(
-    `${initialDate.getFullYear()}-${String(initialDate.getMonth() + 1).padStart(2, '0')}-${String(initialDate.getDate()).padStart(2, '0')}`
+    `${initialDate.getUTCFullYear()}-${String(initialDate.getUTCMonth() + 1).padStart(2, '0')}-${String(initialDate.getUTCDate()).padStart(2, '0')}`
   );
   const [listFilter, setListFilter] = useState<'all' | 'high_priority' | 'deadlines' | 'courses' | 'exams'>('all');
   const [workloadFilter, setWorkloadFilter] = useState<'all' | 'deadlines' | 'exams' | 'heavy'>('all');
@@ -115,51 +116,38 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
   } | null>(null);
   const [targetRescheduleDate, setTargetRescheduleDate] = useState<string>('');
 
-  const year = currentDate.getFullYear();
-  const month = currentDate.getMonth(); // 0-indexed
+  const year = currentDate.getUTCFullYear();
+  const month = currentDate.getUTCMonth(); // 0-indexed
 
   // Month navigation helpers
   const handlePrevMonth = () => {
-    setCurrentDate(new Date(year, month - 1, 1));
+    setCurrentDate(new Date(Date.UTC(year, month - 1, 1)));
   };
 
   const handleNextMonth = () => {
-    setCurrentDate(new Date(year, month + 1, 1));
+    setCurrentDate(new Date(Date.UTC(year, month + 1, 1)));
   };
 
   const handleTodayMonth = () => {
-    const now = new Date();
+    const now = campusCalendarDate();
     setCurrentDate(now);
     setSelectedDayStr(
-      `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+      `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-${String(now.getUTCDate()).padStart(2, '0')}`
     );
   };
 
   // Helper to format date as YYYY-MM-DD
-  const formatDateStr = (d: Date): string => {
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  };
+  const formatDateStr = utcDate;
 
   // Semester week calculation
-  const getSemesterWeek = (date: Date): number | null => {
-    if (!settings.semester_start_date) return null;
-    const semStart = new Date(settings.semester_start_date);
-    semStart.setHours(0, 0, 0, 0);
-    const target = new Date(date);
-    target.setHours(0, 0, 0, 0);
-    const diffMs = target.getTime() - semStart.getTime();
-    const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-    if (diffDays < 0) return null;
-    const week = Math.floor(diffDays / 7) + 1;
-    return week >= 1 && week <= 25 ? week : null;
-  };
+
 
   // Helper: Get effective date for task considering local storage drag-and-drop overrides
   const getEffectiveTaskDate = (task: Task): string => {
     if (eventOverrides[task.id]) {
       return eventOverrides[task.id].newDate;
     }
-    return task.deadline ? task.deadline.split(' ')[0] : (task.created_at ? task.created_at.split(' ')[0] : '');
+    return campusDeadlineDate(task.deadline) ?? campusDeadlineDate(task.created_at) ?? '';
   };
 
   // Helper: Get effective date for course exam or rescheduled session
@@ -239,10 +227,10 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
     if (item.type === 'task') {
       const taskObj = tasks.find(t => t.id === item.id);
       if (taskObj && onSaveTask) {
-        const timePart = taskObj.deadline && taskObj.deadline.includes(' ') ? taskObj.deadline.split(' ')[1] : '22:00';
+        const timePart = normalizeCampusDeadline(taskObj.deadline)?.split(' ')[1];
         onSaveTask({
           ...taskObj,
-          deadline: `${targetDateStr} ${timePart}`,
+          deadline: timePart ? targetDateStr + ' ' + timePart : targetDateStr,
         });
       }
     }
@@ -268,10 +256,10 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
     if (override.type === 'task') {
       const taskObj = tasks.find(t => t.id === override.id);
       if (taskObj && onSaveTask) {
-        const timePart = taskObj.deadline && taskObj.deadline.includes(' ') ? taskObj.deadline.split(' ')[1] : '22:00';
+        const timePart = normalizeCampusDeadline(taskObj.deadline)?.split(' ')[1];
         onSaveTask({
           ...taskObj,
-          deadline: `${override.originalDate} ${timePart}`,
+          deadline: timePart ? override.originalDate + ' ' + timePart : override.originalDate,
         });
       }
     }
@@ -293,8 +281,8 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
   };
 
   // Days in current month
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const firstDayWeekday = (new Date(year, month, 1).getDay() + 6) % 7; // 0 = Monday, 6 = Sunday
+  const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  const firstDayWeekday = (new Date(Date.UTC(year, month, 1)).getUTCDay() + 6) % 7; // 0 = Monday, 6 = Sunday
 
   // Build grid data for Calendar view with persistence applied
   const calendarCells = useMemo(() => {
@@ -311,12 +299,12 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
       exams: Course[];
     }[] = [];
 
-    const todayStr = formatDateStr(new Date());
+    const todayStr = campusDate();
 
     const buildCellForDate = (d: Date, isCurrentMonth: boolean, dayNumber: number) => {
       const dStr = formatDateStr(d);
-      const semWeek = getSemesterWeek(d);
-      const dayOfWeek = d.getDay() === 0 ? 7 : d.getDay();
+      const semWeek = getSemesterWeek(settings.semester_start_date, dStr)?.week ?? null;
+      const dayOfWeek = d.getUTCDay() === 0 ? 7 : d.getUTCDay();
 
       // Courses for this day of week
       const dayCourses = semWeek
@@ -354,22 +342,22 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
     };
 
     // 1. Previous month trailing days
-    const prevMonthDays = new Date(year, month, 0).getDate();
+    const prevMonthDays = new Date(Date.UTC(year, month, 0)).getUTCDate();
     for (let i = firstDayWeekday - 1; i >= 0; i--) {
-      const d = new Date(year, month - 1, prevMonthDays - i);
-      cells.push(buildCellForDate(d, false, d.getDate()));
+      const d = new Date(Date.UTC(year, month - 1, prevMonthDays - i));
+      cells.push(buildCellForDate(d, false, d.getUTCDate()));
     }
 
     // 2. Current month days
     for (let day = 1; day <= daysInMonth; day++) {
-      const d = new Date(year, month, day);
+      const d = new Date(Date.UTC(year, month, day));
       cells.push(buildCellForDate(d, true, day));
     }
 
     // 3. Next month leading days to complete full weeks
     const remainingSlots = (7 - (cells.length % 7)) % 7;
     for (let i = 1; i <= remainingSlots; i++) {
-      const d = new Date(year, month + 1, i);
+      const d = new Date(Date.UTC(year, month + 1, i));
       cells.push(buildCellForDate(d, false, i));
     }
 
@@ -434,7 +422,7 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
       })
       .sort((a, b) => a.dateStr.localeCompare(b.dateStr));
 
-    const todayStr = formatDateStr(new Date());
+    const todayStr = campusDate();
     const upcomingExams = allSemesterExams.filter(e => e.dateStr >= todayStr);
     const nextExam = upcomingExams[0] || null;
     let daysUntilNextExam: number | null = null;
@@ -528,7 +516,7 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
   };
 
   const handleJumpToMonth = (targetYear: number, targetMonthIndex: number) => {
-    setCurrentDate(new Date(targetYear, targetMonthIndex, 1));
+    setCurrentDate(new Date(Date.UTC(targetYear, targetMonthIndex, 1)));
   };
 
   return (
@@ -1000,7 +988,7 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
                       </div>
 
                       {/* Semester week badge on Mondays */}
-                      {cell.date.getDay() === 1 && cell.semesterWeek && (
+                      {cell.date.getUTCDay() === 1 && cell.semesterWeek && (
                         <span className="text-[9px] font-bold text-slate-400 bg-slate-100/80 px-1 py-0.2 rounded hidden sm:inline">
                           第{cell.semesterWeek}周
                         </span>
@@ -1180,7 +1168,7 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
                     <h3 className="font-black text-base text-slate-900 flex items-center gap-2">
                       <span>{selectedDayCell.dateStr}</span>
                       <span className="text-sm font-bold text-slate-500">
-                        {getFullDayName(selectedDayCell.date.getDay() === 0 ? 7 : selectedDayCell.date.getDay())}
+                        {getFullDayName(selectedDayCell.date.getUTCDay() === 0 ? 7 : selectedDayCell.date.getUTCDay())}
                       </span>
                       {selectedDayCell.isToday && (
                         <span className="text-[10px] font-black text-blue-700 bg-blue-100 px-2 py-0.5 rounded-full">
@@ -1406,7 +1394,7 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
                                 <div className="flex items-center gap-2 text-[11px] text-slate-500 font-mono">
                                   <Clock className="h-3 w-3 text-rose-500 shrink-0" />
                                   <span className="font-bold text-rose-600">
-                                    截止：{task.deadline.includes(' ') ? task.deadline.split(' ')[1] : '今日 22:00'}
+                                    截止：{normalizeCampusDeadline(task.deadline)?.split(' ')[1] ?? '当天截止'}
                                   </span>
                                   {task.course_name && (
                                     <span className="text-indigo-600 font-bold truncate max-w-36 bg-indigo-50 px-1.5 py-0.2 rounded">
@@ -1557,7 +1545,7 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
                             {cell.dateStr}
                           </h4>
                           <span className="text-xs font-bold text-slate-500">
-                            {getFullDayName(cell.date.getDay() === 0 ? 7 : cell.date.getDay())}
+                            {getFullDayName(cell.date.getUTCDay() === 0 ? 7 : cell.date.getUTCDay())}
                           </span>
                           {cell.isToday && (
                             <span className="text-[10px] font-black text-blue-700 bg-blue-100 px-2 py-0.5 rounded-full">
@@ -1636,7 +1624,7 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
                               <span>{task.auto_tag_label || autoTag.label}</span>
                             </span>
                             <span className="text-[10px] font-mono font-bold text-rose-600">
-                              {task.deadline.includes(' ') ? task.deadline.split(' ')[1] : ''} 截止
+                              {normalizeCampusDeadline(task.deadline)?.split(' ')[1] ?? '当天'} 截止
                             </span>
                           </div>
                           <div className={`font-bold text-xs text-slate-900 group-hover:text-indigo-600 transition-colors truncate ${task.is_completed ? 'line-through text-slate-400' : ''}`}>

@@ -1,3 +1,4 @@
+import { campusDeadlineTimestamp } from './campusClock';
 import { Notice, Task } from '../types';
 
 const NOTIFIED_KEY = 'campus_os_notified_urgent_notices_session';
@@ -104,30 +105,13 @@ export const NotificationManager = {
       if (task.is_completed || task.completed) return;
       if (!task.deadline) return;
 
-      try {
-        let deadlineDate: Date;
-        const clean = task.deadline.trim();
-        if (clean.includes(' ')) {
-          const [dPart, tPart] = clean.split(' ');
-          const [y, m, d] = dPart.split('-').map(Number);
-          const [h, min] = tPart.split(':').map(Number);
-          deadlineDate = new Date(y, m - 1, d, h || 23, min || 59, 0);
-        } else {
-          const [y, m, d] = clean.split('-').map(Number);
-          deadlineDate = new Date(y, m - 1, d, 23, 59, 59);
-        }
-
-        const diffMinutes = (deadlineDate.getTime() - now.getTime()) / (1000 * 60);
-
-        // 截止时间在未来 2 小时之内（或者刚过期 10 分钟内未标记完成）
-        if (diffMinutes > -10 && diffMinutes <= hours * 60) {
-          result.push({
-            task,
-            minutesLeft: Math.round(diffMinutes),
-            deadlineDate,
-          });
-        }
-      } catch {}
+      const timestamp = campusDeadlineTimestamp(task.deadline);
+      if (timestamp === null) return;
+      const diffMinutes = (timestamp - now.getTime()) / 60_000;
+      // 提醒范围包含刚过期 10 分钟和未来指定小时数。
+      if (diffMinutes > -10 && diffMinutes <= hours * 60) {
+        result.push({ task, minutesLeft: Math.round(diffMinutes), deadlineDate: new Date(timestamp) });
+      }
     });
 
     return result.sort((a, b) => a.minutesLeft - b.minutesLeft);

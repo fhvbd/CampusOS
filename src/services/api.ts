@@ -11,6 +11,20 @@ import {
 } from '../types';
 import { INITIAL_USER, INITIAL_COURSES, INITIAL_NOTICES, INITIAL_TASKS, INITIAL_SETTINGS, INITIAL_CUSTOM_CATEGORIES } from '../mockData';
 
+import { normalizeCampusDeadline } from '../lib/campusClock';
+
+import { reportLocalWrite } from '../lib/localStorageStatus';
+
+export const LOCAL_USER_DEFAULT: UserProfile = {
+  student_id: '', username: '本机用户', university: '', college: '', major: '', grade: '', class_name: '',
+  gpa: 0, credits_earned: 0, credits_total: 0, campus_card_balance: 0, library_books_borrowed: 0,
+  dormitory_room: '', net_status: 'offline', cas_sync_status: 'error', last_sync_time: '', xp: 0, level: 1,
+};
+
+export const LOCAL_SETTINGS_DEFAULT: AppSettings = {
+  ...INITIAL_SETTINGS, current_week: 0, semester_name: '', semester_start_date: '', auto_sync_cas: false,
+};
+
 const STORAGE_KEYS = {
   USER: 'campus_os_user_v1',
   COURSES: 'campus_os_courses_v1',
@@ -26,7 +40,7 @@ const STORAGE_KEYS = {
 function loadStorage<T>(key: string, fallback: T): T {
   try {
     const item = localStorage.getItem(key);
-    return item ? JSON.parse(item) : fallback;
+    return item === null ? fallback : JSON.parse(item) ?? fallback;
   } catch (e) {
     console.warn(`[CampusOS] Error loading ${key} from storage:`, e);
     return fallback;
@@ -36,60 +50,33 @@ function loadStorage<T>(key: string, fallback: T): T {
 function saveStorage<T>(key: string, value: T): void {
   try {
     localStorage.setItem(key, JSON.stringify(value));
-  } catch (e) {
-    console.warn(`[CampusOS] Error saving ${key} to storage:`, e);
+  } catch (error) {
+    reportLocalWrite(false);
+    throw error;
   }
+  reportLocalWrite(true);
 }
 
 export const CampusAPI = {
   // User Profile
   getUserProfile: async (): Promise<UserProfile> => {
-    try {
-      const res = await fetch('/api/user/profile');
-      if (res.ok) {
-        const data = await res.json();
-        saveStorage(STORAGE_KEYS.USER, data);
-        return data;
-      }
-    } catch (e) {
-      // fallback to local cache
-    }
-    return loadStorage<UserProfile>(STORAGE_KEYS.USER, INITIAL_USER);
+    return loadStorage<UserProfile>(STORAGE_KEYS.USER, LOCAL_USER_DEFAULT);
   },
 
   updateUserProfile: async (profile: Partial<UserProfile>): Promise<UserProfile> => {
-    const current = loadStorage<UserProfile>(STORAGE_KEYS.USER, INITIAL_USER);
+    const current = loadStorage<UserProfile>(STORAGE_KEYS.USER, LOCAL_USER_DEFAULT);
     const updated = { ...current, ...profile };
     saveStorage(STORAGE_KEYS.USER, updated);
-    try {
-      await fetch('/api/user/profile', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updated),
-      });
-    } catch (e) {
-      // offline silent ok
-    }
     return updated;
   },
 
   // Courses
   getCourses: async (): Promise<Course[]> => {
-    try {
-      const res = await fetch('/api/course/list');
-      if (res.ok) {
-        const data = await res.json();
-        saveStorage(STORAGE_KEYS.COURSES, data);
-        return data;
-      }
-    } catch (e) {
-      // fallback
-    }
-    return loadStorage<Course[]>(STORAGE_KEYS.COURSES, INITIAL_COURSES);
+    return loadStorage<Course[]>(STORAGE_KEYS.COURSES, []);
   },
 
   saveCourse: async (course: Course): Promise<Course[]> => {
-    const courses = loadStorage<Course[]>(STORAGE_KEYS.COURSES, INITIAL_COURSES);
+    const courses = loadStorage<Course[]>(STORAGE_KEYS.COURSES, []);
     const index = courses.findIndex(c => c.id === course.id);
     let updated: Course[];
     if (index >= 0) {
@@ -99,51 +86,30 @@ export const CampusAPI = {
       updated = [...courses, course];
     }
     saveStorage(STORAGE_KEYS.COURSES, updated);
-    try {
-      await fetch('/api/course/save', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(course),
-      });
-    } catch (e) {}
     return updated;
   },
 
   deleteCourse: async (id: string): Promise<Course[]> => {
-    const courses = loadStorage<Course[]>(STORAGE_KEYS.COURSES, INITIAL_COURSES);
+    const courses = loadStorage<Course[]>(STORAGE_KEYS.COURSES, []);
     const updated = courses.filter(c => c.id !== id);
     saveStorage(STORAGE_KEYS.COURSES, updated);
-    try {
-      await fetch(`/api/course/delete/${id}`, { method: 'DELETE' });
-    } catch (e) {}
     return updated;
   },
 
   // Notices
   getNotices: async (): Promise<Notice[]> => {
-    try {
-      const res = await fetch('/api/notice/list');
-      if (res.ok) {
-        const data = await res.json();
-        saveStorage(STORAGE_KEYS.NOTICES, data);
-        return data;
-      }
-    } catch (e) {}
-    return loadStorage<Notice[]>(STORAGE_KEYS.NOTICES, INITIAL_NOTICES);
+    return loadStorage<Notice[]>(STORAGE_KEYS.NOTICES, []);
   },
 
   toggleNoticeRead: async (id: string): Promise<Notice[]> => {
-    const notices = loadStorage<Notice[]>(STORAGE_KEYS.NOTICES, INITIAL_NOTICES);
+    const notices = loadStorage<Notice[]>(STORAGE_KEYS.NOTICES, []);
     const updated = notices.map(n => n.id === id ? { ...n, is_read: !n.is_read } : n);
     saveStorage(STORAGE_KEYS.NOTICES, updated);
-    try {
-      await fetch(`/api/notice/read/${id}`, { method: 'POST' });
-    } catch (e) {}
     return updated;
   },
 
   toggleNoticeStar: async (id: string): Promise<Notice[]> => {
-    const notices = loadStorage<Notice[]>(STORAGE_KEYS.NOTICES, INITIAL_NOTICES);
+    const notices = loadStorage<Notice[]>(STORAGE_KEYS.NOTICES, []);
     const updated = notices.map(n => n.id === id ? { ...n, is_starred: !n.is_starred } : n);
     saveStorage(STORAGE_KEYS.NOTICES, updated);
     return updated;
@@ -151,19 +117,13 @@ export const CampusAPI = {
 
   // Tasks
   getTasks: async (): Promise<Task[]> => {
-    try {
-      const res = await fetch('/api/task/list');
-      if (res.ok) {
-        const data = await res.json();
-        saveStorage(STORAGE_KEYS.TASKS, data);
-        return data;
-      }
-    } catch (e) {}
-    return loadStorage<Task[]>(STORAGE_KEYS.TASKS, INITIAL_TASKS);
+    return loadStorage<Task[]>(STORAGE_KEYS.TASKS, []);
   },
 
   saveTask: async (task: Task): Promise<Task[]> => {
-    const tasks = loadStorage<Task[]>(STORAGE_KEYS.TASKS, INITIAL_TASKS);
+    const deadline = task.deadline && normalizeCampusDeadline(task.deadline);
+    if (deadline) task = { ...task, deadline };
+    const tasks = loadStorage<Task[]>(STORAGE_KEYS.TASKS, []);
     const index = tasks.findIndex(t => t.id === task.id);
     let updated: Task[];
     if (index >= 0) {
@@ -173,45 +133,39 @@ export const CampusAPI = {
       updated = [task, ...tasks];
     }
     saveStorage(STORAGE_KEYS.TASKS, updated);
-    try {
-      await fetch('/api/task/create', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(task),
-      });
-    } catch (e) {}
     return updated;
   },
 
   toggleTaskCompleted: async (id: string): Promise<Task[]> => {
-    const tasks = loadStorage<Task[]>(STORAGE_KEYS.TASKS, INITIAL_TASKS);
+    const tasks = loadStorage<Task[]>(STORAGE_KEYS.TASKS, []);
     const updated = tasks.map(t => t.id === id ? { ...t, is_completed: !t.is_completed } : t);
     saveStorage(STORAGE_KEYS.TASKS, updated);
     return updated;
   },
 
   deleteTask: async (id: string): Promise<Task[]> => {
-    const tasks = loadStorage<Task[]>(STORAGE_KEYS.TASKS, INITIAL_TASKS);
+    const tasks = loadStorage<Task[]>(STORAGE_KEYS.TASKS, []);
     const updated = tasks.filter(t => t.id !== id);
     saveStorage(STORAGE_KEYS.TASKS, updated);
-    try {
-      await fetch(`/api/task/delete/${id}`, { method: 'DELETE' });
-    } catch (e) {}
     return updated;
   },
 
   reorderTasks: async (tasks: Task[]): Promise<Task[]> => {
-    saveStorage(STORAGE_KEYS.TASKS, tasks);
-    return tasks;
+    const positions = new Map(tasks.map((task, index) => [task.id, index]));
+    const current = loadStorage<Task[]>(STORAGE_KEYS.TASKS, []);
+    const position = (task: Task) => positions.get(task.id) ?? positions.size;
+    const updated = current.sort((a, b) => position(a) - position(b));
+    saveStorage(STORAGE_KEYS.TASKS, updated);
+    return updated;
   },
 
   // Custom Task Categories
   getCustomTaskCategories: async (): Promise<CustomTaskCategory[]> => {
-    return loadStorage<CustomTaskCategory[]>(STORAGE_KEYS.CUSTOM_CATEGORIES, INITIAL_CUSTOM_CATEGORIES);
+    return loadStorage<CustomTaskCategory[]>(STORAGE_KEYS.CUSTOM_CATEGORIES, []);
   },
 
   saveCustomTaskCategory: async (category: CustomTaskCategory): Promise<CustomTaskCategory[]> => {
-    const current = loadStorage<CustomTaskCategory[]>(STORAGE_KEYS.CUSTOM_CATEGORIES, INITIAL_CUSTOM_CATEGORIES);
+    const current = loadStorage<CustomTaskCategory[]>(STORAGE_KEYS.CUSTOM_CATEGORIES, []);
     const index = current.findIndex(c => c.id === category.id);
     let updated: CustomTaskCategory[];
     if (index >= 0) {
@@ -225,7 +179,7 @@ export const CampusAPI = {
   },
 
   deleteCustomTaskCategory: async (id: string): Promise<CustomTaskCategory[]> => {
-    const current = loadStorage<CustomTaskCategory[]>(STORAGE_KEYS.CUSTOM_CATEGORIES, INITIAL_CUSTOM_CATEGORIES);
+    const current = loadStorage<CustomTaskCategory[]>(STORAGE_KEYS.CUSTOM_CATEGORIES, []);
     const updated = current.filter(c => c.id !== id);
     saveStorage(STORAGE_KEYS.CUSTOM_CATEGORIES, updated);
     return updated;
@@ -233,18 +187,11 @@ export const CampusAPI = {
 
   // Settings
   getSettings: async (): Promise<AppSettings> => {
-    return loadStorage<AppSettings>(STORAGE_KEYS.SETTINGS, INITIAL_SETTINGS);
+    return { ...LOCAL_SETTINGS_DEFAULT, ...loadStorage(STORAGE_KEYS.SETTINGS, {}) };
   },
 
   saveSettings: async (settings: AppSettings): Promise<AppSettings> => {
     saveStorage(STORAGE_KEYS.SETTINGS, settings);
-    try {
-      await fetch('/api/settings', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(settings),
-      });
-    } catch (e) {}
     return settings;
   },
 
@@ -275,11 +222,11 @@ export const CampusAPI = {
     };
   }> => {
     // 1. Current data
-    const currentUser = loadStorage<UserProfile>(STORAGE_KEYS.USER, INITIAL_USER);
-    const currentCourses = loadStorage<Course[]>(STORAGE_KEYS.COURSES, INITIAL_COURSES);
-    const currentNotices = loadStorage<Notice[]>(STORAGE_KEYS.NOTICES, INITIAL_NOTICES);
-    const currentTasks = loadStorage<Task[]>(STORAGE_KEYS.TASKS, INITIAL_TASKS);
-    const currentSettings = loadStorage<AppSettings>(STORAGE_KEYS.SETTINGS, INITIAL_SETTINGS);
+    const currentUser = loadStorage<UserProfile>(STORAGE_KEYS.USER, LOCAL_USER_DEFAULT);
+    const currentCourses = loadStorage<Course[]>(STORAGE_KEYS.COURSES, []);
+    const currentNotices = loadStorage<Notice[]>(STORAGE_KEYS.NOTICES, []);
+    const currentTasks = loadStorage<Task[]>(STORAGE_KEYS.TASKS, []);
+    const currentSettings = loadStorage<AppSettings>(STORAGE_KEYS.SETTINGS, LOCAL_SETTINGS_DEFAULT);
 
     // 2. User & Settings Merge
     const mergedUser: UserProfile = backupData.user
@@ -355,24 +302,6 @@ export const CampusAPI = {
     saveStorage(STORAGE_KEYS.COURSES, mergedCourses);
     saveStorage(STORAGE_KEYS.TASKS, mergedTasks);
     saveStorage(STORAGE_KEYS.NOTICES, mergedNotices);
-
-    // 7. Sync online endpoints silently if possible
-    try {
-      if (backupData.user) {
-        await fetch('/api/user/profile', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(mergedUser),
-        });
-      }
-      if (backupData.settings) {
-        await fetch('/api/settings', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(mergedSettings),
-        });
-      }
-    } catch (e) {}
 
     return {
       user: mergedUser,
@@ -581,7 +510,7 @@ const INITIAL_PEER_STUDENTS: Omit<LeaderboardStudent, 'rank'>[] = [
 ];
 
 function buildRealisticFocusLeaderboard(userFocusMinutes?: number): FocusLeaderboardData {
-  const currentUser = loadStorage<UserProfile>(STORAGE_KEYS.USER, INITIAL_USER);
+  const currentUser = loadStorage<UserProfile>(STORAGE_KEYS.USER, LOCAL_USER_DEFAULT);
 
   // Determine current user focus minutes
   let actualUserMinutes = typeof userFocusMinutes === 'number' ? userFocusMinutes : 75;

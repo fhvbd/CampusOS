@@ -1,3 +1,4 @@
+import { addCampusDays, campusDate, campusDeadlineDate, campusWeekday, getSemesterWeek } from '../lib/campusClock';
 import React, { useState, useMemo } from 'react';
 import {
   ResponsiveContainer,
@@ -54,6 +55,27 @@ interface DailyTaskData {
   isToday: boolean;
 }
 
+// 校园周从周一开始。
+const WEEKDAYS = [
+  { key: '1', name: '周一', num: 1 },
+  { key: '2', name: '周二', num: 2 },
+  { key: '3', name: '周三', num: 3 },
+  { key: '4', name: '周四', num: 4 },
+  { key: '5', name: '周五', num: 5 },
+  { key: '6', name: '周六', num: 6 },
+  { key: '0', name: '周日', num: 7 },
+];
+
+
+function weekDates(date: string) {
+  const monday = addCampusDays(date, 1 - campusWeekday(date));
+  return WEEKDAYS.map(day => {
+    const dateStr = addCampusDays(monday, day.num - 1);
+    const [, month, dayOfMonth] = dateStr.split('-');
+    return { dayNum: day.num, dateStr, label: month + '/' + dayOfMonth + ' ' + day.name };
+  });
+}
+
 export const TaskInsights: React.FC<TaskInsightsProps> = ({
   tasks,
   settings,
@@ -62,123 +84,26 @@ export const TaskInsights: React.FC<TaskInsightsProps> = ({
 }) => {
   const [isExpanded, setIsExpanded] = useState(true);
   const [chartType, setChartType] = useState<ChartType>('bar');
-  const [timeScope, setTimeScope] = useState<TimeScope>('semester_week');
+  const [timeScope, setTimeScope] = useState<TimeScope>('current_week');
   const [activeDayIndex, setActiveDayIndex] = useState<number | null>(null);
 
-  // Define days of week template
-  const WEEKDAYS = [
-    { key: '1', name: '周一', num: 1 },
-    { key: '2', name: '周二', num: 2 },
-    { key: '3', name: '周三', num: 3 },
-    { key: '4', name: '周四', num: 4 },
-    { key: '5', name: '周五', num: 5 },
-    { key: '6', name: '周六', num: 6 },
-    { key: '0', name: '周日', num: 7 },
-  ];
-
-  // Helper to get day-of-week index (1=Mon ... 7=Sun)
-  const getTaskDayOfWeek = (deadlineStr?: string, createdStr?: string): number => {
-    const targetStr = deadlineStr || createdStr;
-    if (!targetStr) return 1;
-    // Extract YYYY-MM-DD
-    const datePart = targetStr.split(' ')[0];
-    const parsed = new Date(datePart + 'T00:00:00');
-    if (isNaN(parsed.getTime())) return 1;
-    const day = parsed.getDay();
-    return day === 0 ? 7 : day;
-  };
-
-  // Helper to match dates in Week 1 (2026-08-31 to 2026-09-06)
-  const week1Dates = [
-    { dayNum: 1, dateStr: '2026-08-31', label: '8/31 周一' },
-    { dayNum: 2, dateStr: '2026-09-01', label: '9/01 周二' },
-    { dayNum: 3, dateStr: '2026-09-02', label: '9/02 周三' },
-    { dayNum: 4, dateStr: '2026-09-03', label: '9/03 周四' },
-    { dayNum: 5, dateStr: '2026-09-04', label: '9/04 周五' },
-    { dayNum: 6, dateStr: '2026-09-05', label: '9/05 周六' },
-    { dayNum: 7, dateStr: '2026-09-06', label: '9/06 周日' },
-  ];
-
-  // Helper to get natural current week dates
-  const getCurrentWeekDates = () => {
-    const now = new Date();
-    const currentDay = now.getDay() === 0 ? 7 : now.getDay();
-    const monday = new Date(now);
-    monday.setDate(now.getDate() - (currentDay - 1));
-
-    return [1, 2, 3, 4, 5, 6, 7].map(dayNum => {
-      const d = new Date(monday);
-      d.setDate(monday.getDate() + (dayNum - 1));
-      const month = String(d.getMonth() + 1).padStart(2, '0');
-      const date = String(d.getDate()).padStart(2, '0');
-      const weekdayName = WEEKDAYS.find(w => w.num === dayNum)?.name || `周${dayNum}`;
-      return {
-        dayNum,
-        dateStr: `${d.getFullYear()}-${month}-${date}`,
-        label: `${month}/${date} ${weekdayName}`,
-      };
-    });
-  };
+  const today = campusDate();
 
   // Compute daily tasks data based on selected scope
   const chartData: DailyTaskData[] = useMemo(() => {
-    const now = new Date();
-    const todayDayOfWeek = now.getDay() === 0 ? 7 : now.getDay();
+    const todayDayOfWeek = campusWeekday(today);
 
-    if (timeScope === 'semester_week') {
-      return week1Dates.map(item => {
-        const completedList: Task[] = [];
-        const pendingList: Task[] = [];
-
-        tasks.forEach(t => {
-          const tDate = (t.deadline || t.created_at || '').split(' ')[0];
-          // Check if matches the specific date or day of week fallback
-          const matchesDate = tDate === item.dateStr;
-          const matchesDay = getTaskDayOfWeek(t.deadline, t.created_at) === item.dayNum;
-
-          if (matchesDate || (!tDate.includes('2026-') && matchesDay)) {
-            if (t.is_completed) {
-              completedList.push(t);
-            } else {
-              pendingList.push(t);
-            }
-          }
-        });
-
-        const completed = completedList.length;
-        const pending = pendingList.length;
-        const total = completed + pending;
-        const completionRate = total > 0 ? Math.round((completed / total) * 100) : 0;
-
-        return {
-          dayKey: String(item.dayNum),
-          dayName: item.label.split(' ')[1] || `周${item.dayNum}`,
-          dateStr: item.dateStr,
-          fullLabel: item.label,
-          completed,
-          pending,
-          total,
-          completionRate,
-          completedTasks: completedList,
-          pendingTasks: pendingList,
-          isMostProductive: false,
-          isToday: item.dayNum === todayDayOfWeek,
-        };
-      });
-    }
-
-    if (timeScope === 'current_week') {
-      const curDates = getCurrentWeekDates();
+    if (timeScope !== 'weekday_aggregate') {
+      const semesterWeek = getSemesterWeek(settings.semester_start_date, today);
+      if (timeScope === 'semester_week' && !semesterWeek) return [];
+      const curDates = weekDates(today);
       return curDates.map(item => {
         const completedList: Task[] = [];
         const pendingList: Task[] = [];
 
         tasks.forEach(t => {
-          const tDate = (t.deadline || t.created_at || '').split(' ')[0];
-          const matchesDate = tDate === item.dateStr;
-          const matchesDay = getTaskDayOfWeek(t.deadline, t.created_at) === item.dayNum;
-
-          if (matchesDate || matchesDay) {
+          const date = campusDeadlineDate(t.deadline) ?? campusDeadlineDate(t.created_at);
+          if (date === item.dateStr) {
             if (t.is_completed) {
               completedList.push(t);
             } else {
@@ -215,7 +140,8 @@ export const TaskInsights: React.FC<TaskInsightsProps> = ({
       const pendingList: Task[] = [];
 
       tasks.forEach(t => {
-        const dayNum = getTaskDayOfWeek(t.deadline, t.created_at);
+        const date = campusDeadlineDate(t.deadline) ?? campusDeadlineDate(t.created_at);
+        const dayNum = date ? campusWeekday(date) : null;
         if (dayNum === w.num) {
           if (t.is_completed) {
             completedList.push(t);
@@ -245,7 +171,7 @@ export const TaskInsights: React.FC<TaskInsightsProps> = ({
         isToday: w.num === todayDayOfWeek,
       };
     });
-  }, [tasks, timeScope]);
+  }, [tasks, timeScope, today, settings.semester_start_date]);
 
   // Identify the most productive day
   const processedData = useMemo(() => {
@@ -343,9 +269,9 @@ export const TaskInsights: React.FC<TaskInsightsProps> = ({
                   ? 'bg-white text-indigo-700 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
-              title="按第1周各日期统计"
+              title="按当前学期周统计"
             >
-              学期第 1 周
+              {settings.current_week ? "学期第 " + settings.current_week + " 周" : "未开学"}
             </button>
             <button
               onClick={() => setTimeScope('weekday_aggregate')}
