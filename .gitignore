@@ -16,18 +16,31 @@ env/
 # JetBrains
 .idea/
 
-# Environment Variables
+# 本地环境变量
 .env
+.env.*
+!.env.example
+!.env.*.example
 
-# Logs
+# 日志
 *.log
+logs/
 
 # SQLite
 *.db
 
-# Build
+# 依赖、构建及测试产物
+node_modules/
+.npm-cache/
 dist/
 build/
+*.tsbuildinfo
+coverage/
+playwright-report/
+test-results/
+
+# 浏览器本地存储快照
+campusos-legacy-storage-*.json
 
 # OS
 .DS_Store
