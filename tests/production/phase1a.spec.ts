@@ -370,8 +370,11 @@ test('T9：生产应用离线重开、编辑持久化与手动更新', async ({ 
     const task = taskList.locator('div[draggable]').filter({ hasText: '断网创建的待办' });
     await expect(task).toBeVisible();
     await task.getByTitle('编辑待办及具体时间', { exact: true }).click();
-    await offline.getByPlaceholder(/^例如：周五计算机网络/).fill('断网修改的待办');
+    const taskTitle = offline.getByPlaceholder(/^例如：周五计算机网络/);
+    await taskTitle.fill('断网修改的待办');
     await offline.getByRole('button', { name: '保存待办', exact: true }).click();
+    // 新建和编辑共用同一条提示。表单在本次保存完成后关闭，等关闭后再刷新。
+    await expect(taskTitle).toHaveCount(0);
     await expect(offline.getByText('待办已保存到本机', { exact: true })).toBeVisible();
     await offline.reload({ waitUntil: 'domcontentloaded' });
     await expect(taskList.getByText('断网修改的待办', { exact: true })).toBeVisible();
