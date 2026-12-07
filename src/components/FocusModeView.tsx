@@ -117,6 +117,7 @@ export const FocusModeView: React.FC<FocusModeViewProps> = ({
   // Global Keyboard Shortcuts Listener for Hands-Free Efficiency
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (document.querySelector('dialog[open]')) return;
       // Don't trigger shortcuts if user is typing in an input, textarea, or select field
       const target = e.target as HTMLElement | null;
       if (

@@ -1,5 +1,4 @@
 import { utcDate } from './campusClock';
-import { jsPDF } from 'jspdf';
 import { SubTask, TaskPriority } from '../types';
 
 export interface DailyFocusReportRow {
@@ -310,6 +309,7 @@ export async function generateTaskFocusReportPdf(payload: TaskFocusReportPayload
 
   // 7. Convert Canvas to PDF and trigger download
   const imgData = canvas.toDataURL('image/png', 1.0);
+  const { jsPDF } = await import('jspdf');
   const pdf = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',

@@ -3,6 +3,8 @@ import { recordBackupDownloadRequest } from '../lib/localStorageStatus';
 import { showDeferredFeatures } from '../lib/featureVisibility';
 import { campusDate } from '../lib/campusClock';
 import React, { useState, useRef, useMemo, useEffect } from 'react';
+import { lazy, Suspense } from 'react';
+import { LoadingContent } from './LoadingContent';
 import { 
   User, 
   CreditCard, 
@@ -44,12 +46,7 @@ import {
   applyGlassPresetCssVars,
 } from '../lib/accentTheme';
 import { calculateLevelInfo, getAcademicRankProgress } from '../lib/levelSystem';
-import { StudyStreakTracker } from './StudyStreakTracker';
 import { NextRankProgressSection } from './NextRankProgressSection';
-import { WeeklyProductivityOverview } from './WeeklyProductivityOverview';
-import { WeeklyFocusTrendsChart } from './WeeklyFocusTrendsChart';
-import { ThirtyDayTaskCompletionChart } from './ThirtyDayTaskCompletionChart';
-import { ProfileFocusTaskInsightsSection } from './ProfileFocusTaskInsightsSection';
 import { StudySessionExportCard } from './StudySessionExportCard';
 import { NotificationManager } from '../lib/notifications';
 import {
@@ -65,6 +62,11 @@ import {
   renderMilestoneIcon,
 } from './FocusMilestoneShowcase';
 import { FocusHeatmapCalendar } from './FocusHeatmapCalendar';
+const ProfileFocusTaskInsightsSection = lazy(() => import('./ProfileFocusTaskInsightsSection').then(module => ({ default: module.ProfileFocusTaskInsightsSection })));
+const ThirtyDayTaskCompletionChart = lazy(() => import('./ThirtyDayTaskCompletionChart').then(module => ({ default: module.ThirtyDayTaskCompletionChart })));
+const WeeklyFocusTrendsChart = lazy(() => import('./WeeklyFocusTrendsChart').then(module => ({ default: module.WeeklyFocusTrendsChart })));
+const WeeklyProductivityOverview = lazy(() => import('./WeeklyProductivityOverview').then(module => ({ default: module.WeeklyProductivityOverview })));
+const StudyStreakTracker = lazy(() => import('./StudyStreakTracker').then(module => ({ default: module.StudyStreakTracker })));
 
 interface ProfileTabProps {
   user: UserProfile;
@@ -1198,35 +1200,45 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
         onNavigateTab={onNavigateTab}
       />
 
-      <StudyStreakTracker
-        user={user}
-        settings={settings}
-        onNavigateTab={onNavigateTab}
-      />
+      <Suspense fallback={<LoadingContent />}>
+        <StudyStreakTracker
+          user={user}
+          settings={settings}
+          onNavigateTab={onNavigateTab}
+        />
+      </Suspense>
 
-      <WeeklyProductivityOverview
-        tasks={tasks}
-        settings={settings}
-        onNavigateTab={onNavigateTab}
-      />
+      <Suspense fallback={<LoadingContent />}>
+        <WeeklyProductivityOverview
+          tasks={tasks}
+          settings={settings}
+          onNavigateTab={onNavigateTab}
+        />
+      </Suspense>
 
-      <WeeklyFocusTrendsChart
-        tasks={tasks}
-        settings={settings}
-        onNavigateTab={onNavigateTab}
-      />
+      <Suspense fallback={<LoadingContent />}>
+        <WeeklyFocusTrendsChart
+          tasks={tasks}
+          settings={settings}
+          onNavigateTab={onNavigateTab}
+        />
+      </Suspense>
 
-      <ThirtyDayTaskCompletionChart
-        tasks={tasks}
-        settings={settings}
-        onNavigateTab={onNavigateTab}
-      />
+      <Suspense fallback={<LoadingContent />}>
+        <ThirtyDayTaskCompletionChart
+          tasks={tasks}
+          settings={settings}
+          onNavigateTab={onNavigateTab}
+        />
+      </Suspense>
 
-      <ProfileFocusTaskInsightsSection
-        tasks={tasks}
-        settings={settings}
-        onNavigateTab={onNavigateTab}
-      />
+      <Suspense fallback={<LoadingContent />}>
+        <ProfileFocusTaskInsightsSection
+          tasks={tasks}
+          settings={settings}
+          onNavigateTab={onNavigateTab}
+        />
+      </Suspense>
 
       <StudySessionExportCard
         user={user}

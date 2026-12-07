@@ -1,5 +1,4 @@
 import { addCampusDays, campusDate, campusTime, campusDeadlineDate, normalizeCampusDeadline, utcDate } from './campusClock';
-import { jsPDF } from 'jspdf';
 import { UserProfile, Task } from '../types';
 import { PomodoroHistoryService, PomodoroHistoryRecord, getEfficiencyRating } from '../services/pomodoroHistory';
 import { calculateLevelInfo } from './levelSystem';
@@ -371,6 +370,7 @@ export async function exportStudyDataToPdf(
   ctx.fillText('完成待办项', 1100, tableTop + 34);
   ctx.fillText('效率评分', 1390, tableTop + 34);
 
+  const { jsPDF } = await import('jspdf');
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
   pdf.setProperties({ title: 'CampusOS Study Report', subject: `Focus: ${summary.totalFocusMinutes} min / ${summary.totalFocusSessions} sessions` });
   const rowHeight = 60;

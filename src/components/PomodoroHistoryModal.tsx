@@ -1,6 +1,6 @@
 import { useFocusHistory } from '../storage/useRepositoryValue';
 import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion, MotionConfig } from 'motion/react';
 import {
   History,
   X,
@@ -28,6 +28,7 @@ import {
   Cell
 } from 'recharts';
 import { PomodoroHistoryService } from '../services/pomodoroHistory';
+import { DialogScope } from './DialogScope';
 
 interface PomodoroHistoryModalProps {
   isOpen: boolean;
@@ -77,8 +78,8 @@ export const PomodoroHistoryModal: React.FC<PomodoroHistoryModalProps> = ({
   };
 
   return (
-    <AnimatePresence>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
+    <MotionConfig reducedMotion="user">
+      <DialogScope label="番茄钟历史" onClose={onClose} overlayClassName="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
         {/* Backdrop */}
         <motion.div
           initial={{ opacity: 0 }}
@@ -404,7 +405,7 @@ export const PomodoroHistoryModal: React.FC<PomodoroHistoryModalProps> = ({
             </button>
           </div>
         </motion.div>
-      </div>
-    </AnimatePresence>
+      </DialogScope>
+    </MotionConfig>
   );
 };

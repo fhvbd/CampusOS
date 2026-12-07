@@ -2,7 +2,9 @@ import { useFocusHistory } from '../storage/useRepositoryValue';
 import { summarizeFocusDay } from '../storage/focusStatistics';
 import { campusDate } from '../lib/campusClock';
 import React, { useState, useEffect, useRef } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import { lazy, Suspense } from 'react';
+import { LoadingContent } from './LoadingContent';
+import { motion, AnimatePresence, MotionConfig } from 'motion/react';
 import { 
   Timer, 
   Play, 
@@ -47,9 +49,9 @@ import { Course, Task } from '../types';
 import { formatAiSource } from '../lib/aiContract';
 import { buildSessionSummary, generateSessionSummary, SessionSummaryData, FollowUpStudyTopic } from '../services/sessionSummaryAI';
 import { PomodoroHistoryService } from '../services/pomodoroHistory';
-import { PomodoroHistoryModal } from './PomodoroHistoryModal';
 import { GlobalSoundscapeEngine, SOUNDSCAPE_OPTIONS, SoundscapeOption } from '../lib/soundscapes';
 import { getRecommendedQuickActivity } from '../lib/quickBreakActivities';
+const PomodoroHistoryModal = lazy(() => import('./PomodoroHistoryModal').then(module => ({ default: module.PomodoroHistoryModal })));
 
 export type PomodoroMode = 'work' | 'shortBreak' | 'longBreak';
 
@@ -548,6 +550,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
   };
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className={`glass-panel rounded-3xl p-5 sm:p-6 space-y-4 shadow-sm border border-white/80 ${className}`}>
       
       {pendingSession && <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
@@ -1488,18 +1491,23 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
       </AnimatePresence>
 
       {/* Pomodoro Study History & Productivity Trends Modal */}
-      <PomodoroHistoryModal
-        isOpen={showHistoryModal}
-        onClose={() => setShowHistoryModal(false)}
-        onSelectTopicAction={onAskAI}
-        onStartSessionWithSubject={subj => {
-          setSelectedSubject(subj);
-          setShowHistoryModal(false);
-          setIsRunning(true);
-        }}
-      />
+      <Suspense fallback={<LoadingContent floating />}>
+        {showHistoryModal && (
+          <PomodoroHistoryModal
+            isOpen={showHistoryModal}
+            onClose={() => setShowHistoryModal(false)}
+            onSelectTopicAction={onAskAI}
+            onStartSessionWithSubject={subj => {
+              setSelectedSubject(subj);
+              setShowHistoryModal(false);
+              setIsRunning(true);
+            }}
+          />
+        )}
+      </Suspense>
 
     </div>
+    </MotionConfig>
   );
 };
 
