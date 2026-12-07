@@ -10,6 +10,7 @@ export const AI_OPERATIONS = [
 ] as const;
 export type AiOperation = typeof AI_OPERATIONS[number];
 export type AiSource = 'model' | 'server_rule' | 'offline_rule';
+export type AiProviderName = 'deepseek' | 'openai_compatible' | 'gemini';
 
 export const AI_FALLBACK_LABELS = {
   missing_api_key: '服务端未配置模型密钥',
@@ -37,6 +38,7 @@ export interface AiMetadata {
   source: AiSource;
   fallback_reason: AiFallbackReason | null;
   request_id: string;
+  provider?: AiProviderName;
   model?: string;
   usage?: AiUsage;
 }

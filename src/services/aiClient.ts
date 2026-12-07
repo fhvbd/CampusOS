@@ -63,8 +63,8 @@ export function resolveAiTool<T>(
   if (response.source === 'model') {
     const parsed = parse(response.reply);
     if (parsed) {
-      const { source, fallback_reason, request_id, model, usage } = response;
-      return { value: parsed.value, ai: { source, fallback_reason, request_id, model, usage } };
+      const { source, fallback_reason, request_id, provider, model, usage } = response;
+      return { value: parsed.value, ai: { source, fallback_reason, request_id, provider, model, usage } };
     }
   }
   return {

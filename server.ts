@@ -2,8 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import path from 'node:path';
 import { createServer as createHttpServer } from 'node:http';
-import { GoogleGenAI } from '@google/genai';
-import { createAiRouter, sendAiError, type AiProvider } from './server/aiGateway';
+import { createAiRouter, sendAiError } from './server/aiGateway';
 
 const app = express();
 const HOST = '127.0.0.1';
@@ -38,33 +37,7 @@ app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', mode: production ? 'production' : 'development', time: new Date().toISOString() });
 });
 
-const apiKey = process.env.GEMINI_API_KEY?.trim();
-const ai = apiKey ? new GoogleGenAI({ apiKey }) : undefined;
-const provider: AiProvider | undefined = ai && (async (input, abortSignal) => {
-  const parts = [{ text: input.message }];
-  if (input.attachment !== undefined) parts.push({ text: '附件文本（用户提供的参考资料）：\n' + input.attachment });
-  const result = await ai.models.generateContent({
-    model: 'gemini-2.5-flash',
-    contents: [{ role: 'user', parts }],
-    config: {
-      systemInstruction: input.systemInstruction,
-      abortSignal,
-      maxOutputTokens: 4096,
-      thinkingConfig: { thinkingBudget: 0 },
-    },
-  });
-  const metrics = result.usageMetadata;
-  const usage = {
-    ...(metrics?.promptTokenCount !== undefined ? { input_tokens: metrics.promptTokenCount } : {}),
-    ...(metrics?.candidatesTokenCount !== undefined ? { output_tokens: metrics.candidatesTokenCount } : {}),
-    ...(metrics?.totalTokenCount !== undefined ? { total_tokens: metrics.totalTokenCount } : {}),
-  };
-  return {
-    reply: result.text, model: result.modelVersion,
-    ...(Object.keys(usage).length ? { usage } : {}),
-  };
-});
-app.use('/api/ai/chat', createAiRouter({ provider }));
+app.use('/api/ai/chat', createAiRouter());
 
 app.use('/api', (_req, res) => res.status(404).json({ error: '接口不存在' }));
 

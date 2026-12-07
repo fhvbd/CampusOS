@@ -5,7 +5,7 @@ import {
   AI_ATTACHMENT_MAX, AI_CONTEXT_COURSES_MAX, AI_CONTEXT_FIELD_MAX, AI_FALLBACK_LABELS,
   AI_INPUT_MAX, AI_OPERATIONS, AI_REPLY_MAX, AI_UPSTREAM_TIMEOUT_MS, buildChatRule,
 } from '../src/lib/aiContract';
-import type { AiContext, AiFallbackReason, AiOperation, AiResponse, AiUsage } from '../src/lib/aiContract';
+import type { AiContext, AiFallbackReason, AiOperation, AiProviderName, AiResponse, AiUsage } from '../src/lib/aiContract';
 
 interface AiProviderRequest {
   operation: AiOperation;
@@ -14,17 +14,143 @@ interface AiProviderRequest {
   attachment?: string;
 }
 
-export type AiProvider = (input: AiProviderRequest, signal: AbortSignal) => Promise<{
+interface AiProviderResult {
   reply?: string;
+  provider?: AiProviderName;
   model?: string;
   usage?: AiUsage;
-}>;
+}
+
+export type AiProvider = (input: AiProviderRequest, signal: AbortSignal) => Promise<AiProviderResult>;
 
 const RATE_WINDOW_MS = 60_000;
 const REQUESTS_PER_WINDOW = 30;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function firstRecord(value: unknown) {
+  const first: unknown = Array.isArray(value) ? value[0] : undefined;
+  return isRecord(first) ? first : undefined;
+}
+
+function parseUsage(input: unknown, output: unknown, total: unknown): AiUsage | undefined {
+  const usage: AiUsage = {};
+  const isTokenCount = (value: unknown): value is number =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+  if (isTokenCount(input)) usage.input_tokens = input;
+  if (isTokenCount(output)) usage.output_tokens = output;
+  if (isTokenCount(total)) usage.total_tokens = total;
+  return Object.keys(usage).length ? usage : undefined;
+}
+
+async function postUpstream(
+  url: URL, headers: Record<string, string>, body: object, signal: AbortSignal,
+) {
+  const response = await fetch(url, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify(body), signal, redirect: 'error',
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error('upstream_error');
+  }
+  const data: unknown = await response.json();
+  return isRecord(data) ? data : {};
+}
+
+async function requestChatCompletion(
+  baseUrl: string, model: string, apiKey: string, deepseek: boolean,
+  input: AiProviderRequest, signal: AbortSignal,
+): Promise<AiProviderResult> {
+  const url = new URL(baseUrl);
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || !model) {
+    throw new Error('upstream_error');
+  }
+  const pathname = url.pathname.replace(/\/+$/, '');
+  url.pathname = pathname.endsWith('/chat/completions') ? pathname : `${pathname}/chat/completions`;
+  const content = input.attachment === undefined
+    ? input.message : `${input.message}\n\n附件文本（用户提供的参考资料）：\n${input.attachment}`;
+  const data = await postUpstream(url, { Authorization: `Bearer ${apiKey}` }, {
+    model, stream: false,
+    // 兼容接口对 token 上限参数的支持各异，网关统一执行字符上限。
+    ...(deepseek ? { max_tokens: AI_REPLY_MAX } : {}),
+    messages: [{ role: 'system', content: input.systemInstruction }, { role: 'user', content }],
+  }, signal);
+  const message = firstRecord(data.choices)?.message;
+  const metrics = isRecord(data.usage) ? data.usage : undefined;
+  return {
+    reply: isRecord(message) && typeof message.content === 'string' ? message.content : undefined,
+    model: typeof data.model === 'string' ? data.model : undefined,
+    usage: parseUsage(metrics?.prompt_tokens, metrics?.completion_tokens, metrics?.total_tokens),
+  };
+}
+
+async function requestGemini(
+  model: string, apiKey: string, input: AiProviderRequest, signal: AbortSignal,
+): Promise<AiProviderResult> {
+  const modelId = model.replace(/^models\//, '');
+  const url = new URL(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`);
+  const parts = [{ text: input.message }];
+  if (input.attachment !== undefined) parts.push({ text: '附件文本（用户提供的参考资料）：\n' + input.attachment });
+  const data = await postUpstream(url, { 'x-goog-api-key': apiKey }, {
+    systemInstruction: { parts: [{ text: input.systemInstruction }] },
+    contents: [{ role: 'user', parts }],
+    generationConfig: {
+      maxOutputTokens: 4096,
+      // Gemini 2.5 Flash 系列支持关闭思考，其他模型使用自身默认值。
+      ...(/^gemini-2\.5-flash(?:$|-)/.test(modelId) ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+    },
+  }, signal);
+  const content = firstRecord(data.candidates)?.content;
+  const replyParts: unknown[] = isRecord(content) && Array.isArray(content.parts) ? content.parts : [];
+  const metrics = isRecord(data.usageMetadata) ? data.usageMetadata : undefined;
+  return {
+    reply: replyParts.flatMap(part =>
+      isRecord(part) && part.thought !== true && typeof part.text === 'string' ? [part.text] : [],
+    ).join(''),
+    model: typeof data.modelVersion === 'string' ? data.modelVersion : undefined,
+    usage: parseUsage(metrics?.promptTokenCount, metrics?.candidatesTokenCount, metrics?.totalTokenCount),
+  };
+}
+
+function configuredProvider(env = process.env): AiProvider | undefined {
+  const deepseek = {
+    apiKey: env.DEEPSEEK_API_KEY?.trim(),
+    baseUrl: env.DEEPSEEK_BASE_URL?.trim() || 'https://api.deepseek.com/v1',
+    model: env.DEEPSEEK_MODEL?.trim() || 'deepseek-chat',
+  };
+  const compatible = {
+    apiKey: env.AI_API_KEY?.trim(), baseUrl: env.AI_BASE_URL?.trim() || '', model: env.AI_MODEL?.trim() || '',
+  };
+  const gemini = {
+    apiKey: env.GEMINI_API_KEY?.trim(), model: env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash',
+  };
+  const requested = env.AI_PROVIDER?.trim() || 'auto';
+  let name = requested;
+  if (requested === 'auto') {
+    if (deepseek.apiKey) name = 'deepseek';
+    else if (compatible.apiKey && compatible.baseUrl) name = 'openai_compatible';
+    else name = 'gemini';
+  }
+  if (name !== 'deepseek' && name !== 'openai_compatible' && name !== 'gemini') return undefined;
+  const config = name === 'gemini' ? gemini : name === 'deepseek' ? deepseek : compatible;
+  const { apiKey, model } = config;
+  if (!apiKey) return undefined;
+
+  return async (input, signal) => {
+    const upstream = name === 'deepseek' ? deepseek : compatible;
+    const result = name === 'gemini'
+      ? await requestGemini(model, apiKey, input, signal)
+      : await requestChatCompletion(upstream.baseUrl, model, apiKey, name === 'deepseek', input, signal);
+    // 上游正文和模型名均可能回显鉴权信息，返回前屏蔽当前凭据。
+    return {
+      provider: name, usage: result.usage,
+      reply: result.reply?.includes(apiKey) ? undefined : result.reply,
+      model: result.model?.includes(apiKey) ? undefined : result.model,
+    };
+  };
 }
 
 function isOperation(value: unknown): value is AiOperation {
@@ -49,7 +175,7 @@ export function sendAiError(res: Response, status: number, reason: AiFallbackRea
   } satisfies AiResponse);
 }
 
-export function createAiRouter({ provider, timeoutMs = AI_UPSTREAM_TIMEOUT_MS }: {
+export function createAiRouter({ provider = configuredProvider(), timeoutMs = AI_UPSTREAM_TIMEOUT_MS }: {
   provider?: AiProvider;
   timeoutMs?: number;
 } = {}) {
@@ -122,6 +248,7 @@ export function createAiRouter({ provider, timeoutMs = AI_UPSTREAM_TIMEOUT_MS }:
       if (!rawReply?.trim() || rawReply.length > AI_REPLY_MAX) return fallback('invalid_model_output');
       return res.json({
         reply: rawReply.trim(), ...receipt, source: 'model', fallback_reason: null, request_id,
+        ...(result.provider ? { provider: result.provider } : {}),
         ...(result.model?.trim() ? { model: result.model.trim().slice(0, AI_CONTEXT_FIELD_MAX) } : {}),
         ...(result.usage ? { usage: result.usage } : {}),
       } satisfies AiResponse);
