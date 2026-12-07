@@ -13,6 +13,7 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { Notice } from '../types';
+import { DialogScope } from './DialogScope';
 
 interface NoticeDetailModalProps {
   notice: Notice | null;
@@ -34,7 +35,7 @@ export const NoticeDetailModal: React.FC<NoticeDetailModalProps> = ({
   if (!isOpen || !notice) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-md flex items-center justify-center p-4">
+    <DialogScope label="通知详情" onClose={onClose} overlayClassName="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-md flex items-center justify-center p-4">
       <div 
         className="glass-panel rounded-3xl max-w-2xl w-full overflow-hidden shadow-2xl border border-white/80 backdrop-blur-2xl animate-in fade-in zoom-in-95 duration-150 flex flex-col"
         onClick={e => e.stopPropagation()}
@@ -208,6 +209,6 @@ export const NoticeDetailModal: React.FC<NoticeDetailModalProps> = ({
         </div>
 
       </div>
-    </div>
+    </DialogScope>
   );
 };

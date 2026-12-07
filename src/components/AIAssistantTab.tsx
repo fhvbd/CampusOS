@@ -1,7 +1,7 @@
 import { campusDate, campusTime } from '../lib/campusClock';
 import { showDeferredFeatures } from '../lib/featureVisibility';
 import React, { useState, useRef, useEffect } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion, AnimatePresence, MotionConfig } from 'motion/react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { 
@@ -34,6 +34,7 @@ import { ChatAttachment, type TextAttachment } from './ChatAttachment';
 import { PomodoroTimer } from './PomodoroTimer';
 import { FocusMusicPlayer } from './FocusMusicPlayer';
 import { SessionSummaryData } from '../services/sessionSummaryAI';
+import { DialogScope } from './DialogScope';
 
 interface AIAssistantTabProps {
   courses: Course[];
@@ -282,7 +283,7 @@ ${topicsSection}
         
         {/* Messages List Area */}
         <div className="flex-1 overflow-y-auto p-5 sm:p-8 space-y-7">
-          <AnimatePresence initial={false}>
+          <MotionConfig reducedMotion="user"><AnimatePresence initial={false}>
             {messages.map(msg => {
               const isUser = msg.role === 'user';
               return (
@@ -386,7 +387,7 @@ ${topicsSection}
                 </motion.div>
               );
             })}
-          </AnimatePresence>
+          </AnimatePresence></MotionConfig>
 
           {isLoading && (
             <motion.div 
@@ -443,12 +444,12 @@ ${topicsSection}
       </div>
 
       {draft && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/45 p-4">
-          <section role="dialog" aria-modal="true" aria-label="预览待办" className="w-full max-w-md space-y-4 rounded-2xl bg-white p-5 shadow-xl">
+        <DialogScope label="预览待办" onClose={() => { if (!savingDraft) setDraft(null); }} overlayClassName="fixed inset-0 z-50 grid place-items-center bg-slate-900/45 p-4">
+          <section className="w-full max-w-md space-y-4 rounded-2xl bg-white p-5 shadow-xl">
             <h3 className="font-bold text-slate-900">预览待办</h3>
             <label className="block text-sm">
               待办标题
-              <input autoFocus className="mt-1 block w-full rounded-lg border border-slate-300 p-2"
+              <input data-dialog-initial-focus className="mt-1 block w-full rounded-lg border border-slate-300 p-2"
                 value={draft.title} maxLength={160} disabled={savingDraft}
                 onChange={event => setDraft({ ...draft, title: event.target.value })} />
             </label>
@@ -462,7 +463,7 @@ ${topicsSection}
               </button>
             </div>
           </section>
-        </div>
+        </DialogScope>
       )}
     </div>
   );

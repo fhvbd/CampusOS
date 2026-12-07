@@ -218,7 +218,8 @@ export const NoticeTab: React.FC<NoticeTabProps> = ({
                   </div>
 
                   <h3 className="font-black text-base sm:text-lg text-slate-900 group-hover:text-blue-600 transition-colors leading-snug">
-                    {notice.title}
+                    <button type="button" className="text-left"
+                      onClick={event => { event.stopPropagation(); onSelectNotice(notice); }}>{notice.title}</button>
                   </h3>
 
                   <p className="text-xs sm:text-sm text-slate-600 line-clamp-2 leading-relaxed font-medium">
