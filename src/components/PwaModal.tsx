@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Monitor, X } from 'lucide-react';
 import { checkPwaUpdate, installPwa, refreshPwa, usePwaState } from '../pwa/pwaRegistration';
+import { DialogScope } from './DialogScope';
 
 const platforms = {
   desktop: { label: 'Windows', guide: '在 Chrome 或 Edge 的地址栏或浏览器菜单中选择安装 CampusOS。安装后，从开始菜单或桌面打开。' },
@@ -15,30 +16,13 @@ const statusText = {
   failed: '离线资源准备失败，请联网后重新打开应用。',
 };
 
-export function PwaUpdateNotice() {
-  const { update, message } = usePwaState();
-  if (!update) return null;
-  return (
-    <aside className="relative z-20 mx-auto mt-3 flex w-fit max-w-[calc(100%-2rem)] items-center gap-3 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900" aria-live="polite">
-      <div>
-        <strong>{update === 'activating' ? '正在切换版本…' : '新版已就绪'}</strong>
-        <p className="text-xs">{message || '保存当前编辑后，即可手动刷新。'}</p>
-      </div>
-      <button type="button" disabled={update === 'activating'} onClick={refreshPwa}
-        className="shrink-0 rounded-lg bg-blue-700 px-3 py-1.5 font-semibold text-white disabled:opacity-50">
-        刷新应用
-      </button>
-    </aside>
-  );
-}
-
 export function PwaModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
   const [platform, setPlatform] = useState<keyof typeof platforms>('desktop');
   const { status, update, installPrompt, installed, message } = usePwaState();
   if (!isOpen) return null;
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/40 p-4 backdrop-blur-md">
-      <section role="dialog" aria-modal="true" aria-label="安装与离线使用" className="w-full max-w-lg space-y-5 rounded-3xl bg-white p-5 shadow-xl sm:p-6">
+    <DialogScope label="安装与离线使用" onClose={onClose} overlayClassName="fixed inset-0 z-50 grid place-items-center bg-slate-900/40 p-4 backdrop-blur-md">
+      <section className="w-full max-w-lg space-y-5 rounded-3xl bg-white p-5 shadow-xl sm:p-6">
         <header className="flex items-center justify-between gap-3">
           <h3 className="flex items-center gap-2 font-bold text-slate-900">
             <Monitor className="h-5 w-5 text-blue-700" />
@@ -87,6 +71,6 @@ export function PwaModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => 
           <p className="text-xs leading-relaxed text-slate-700">{platforms[platform].guide}</p>
         </div>
       </section>
-    </div>
+    </DialogScope>
   );
 }

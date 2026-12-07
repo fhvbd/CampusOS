@@ -1,6 +1,6 @@
 import { showDeferredFeatures } from './lib/featureVisibility';
 import { campusDate, getSemesterWeek, normalizeCampusDeadline } from './lib/campusClock';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { 
   TabType, 
   Course, 
@@ -15,19 +15,9 @@ import { CampusAPI, LOCAL_SETTINGS_DEFAULT, LOCAL_USER_DEFAULT } from './service
 import { Header } from './components/Header';
 import { Navigation } from './components/Navigation';
 import { HomeTab } from './components/HomeTab';
-import { ScheduleTab } from './components/ScheduleTab';
-import { NoticeTab } from './components/NoticeTab';
-import { AIAssistantTab } from './components/AIAssistantTab';
-import { ProfileTab } from './components/ProfileTab';
-import { CourseModal } from './components/CourseModal';
-import { NoticeDetailModal } from './components/NoticeDetailModal';
-import { TaskModal } from './components/TaskModal';
-import { SearchModal } from './components/SearchModal';
-import { CommandPalette } from './components/CommandPalette';
-import { PwaModal, PwaUpdateNotice } from './components/PwaModal';
+import { PwaUpdateNotice } from './components/PwaUpdateNotice';
+import { LoadingContent } from './components/LoadingContent';
 import { GroupMessageTodoModal } from './components/GroupMessageTodoModal';
-import { FocusModeView } from './components/FocusModeView';
-import { SharedTaskPromptModal } from './components/SharedTaskPromptModal';
 import { decodeSharedTask, SharedTaskPayload } from './lib/taskShare';
 import { CheckCircle2 } from 'lucide-react';
 import { repository } from './storage/repository';
@@ -39,7 +29,6 @@ import {
   getGlassPreset,
   applyGlassPresetCssVars,
 } from './lib/accentTheme';
-import { BackupDialog } from './components/BackupDialog';
 import { NotificationManager } from './lib/notifications';
 import { MilestoneUnlockToast } from './components/MilestoneUnlockToast';
 import { PomodoroHistoryService, type FocusSessionIdentity } from './services/pomodoroHistory';
@@ -49,6 +38,19 @@ import {
   saveEquippedBadgeId,
   checkAndEmitNewlyUnlockedMilestones,
 } from './lib/focusMilestones';
+const BackupDialog = lazy(() => import('./components/BackupDialog').then(module => ({ default: module.BackupDialog })));
+const SharedTaskPromptModal = lazy(() => import('./components/SharedTaskPromptModal').then(module => ({ default: module.SharedTaskPromptModal })));
+const FocusModeView = lazy(() => import('./components/FocusModeView').then(module => ({ default: module.FocusModeView })));
+const PwaModal = lazy(() => import('./components/PwaModal').then(module => ({ default: module.PwaModal })));
+const CommandPalette = lazy(() => import('./components/CommandPalette').then(module => ({ default: module.CommandPalette })));
+const SearchModal = lazy(() => import('./components/SearchModal').then(module => ({ default: module.SearchModal })));
+const TaskModal = lazy(() => import('./components/TaskModal'));
+const NoticeDetailModal = lazy(() => import('./components/NoticeDetailModal').then(module => ({ default: module.NoticeDetailModal })));
+const CourseModal = lazy(() => import('./components/CourseModal').then(module => ({ default: module.CourseModal })));
+const ProfileTab = lazy(() => import('./components/ProfileTab').then(module => ({ default: module.ProfileTab })));
+const AIAssistantTab = lazy(() => import('./components/AIAssistantTab').then(module => ({ default: module.AIAssistantTab })));
+const NoticeTab = lazy(() => import('./components/NoticeTab').then(module => ({ default: module.NoticeTab })));
+const ScheduleTab = lazy(() => import('./components/ScheduleTab').then(module => ({ default: module.ScheduleTab })));
 
 const NO_COURSES: Course[] = [];
 const NO_NOTICES: Notice[] = [];
@@ -147,6 +149,7 @@ export function App() {
   // Keyboard shortcut Ctrl+K for search, Ctrl+P for Command Palette
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (document.querySelector('dialog[open]')) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setIsSearchModalOpen(prev => !prev);
@@ -372,7 +375,9 @@ export function App() {
 
   // Liquid Glass 2.0 Mouse-Follow Specular Spotlight tracker for .glass-panel-interactive
   useEffect(() => {
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
     const handlePointerMove = (e: PointerEvent) => {
+      if (reduceMotion.matches) return;
       const target = (e.target as HTMLElement | null)?.closest?.(
         '.glass-panel-interactive'
       ) as HTMLElement | null;
@@ -418,7 +423,9 @@ export function App() {
         <div className={`absolute -bottom-20 right-1/3 w-80 h-80 rounded-full bg-linear-to-t ${currentAccent.orbs.orb4} blur-3xl transition-all duration-700`} />
       </div>
 
-      {/* Top Header */}
+      <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-white focus:p-3">跳到主内容</a>
+
+      {/* 顶部导航 */}
       <Header
         user={user}
         settings={settings}
@@ -458,7 +465,8 @@ export function App() {
       )}
 
       {/* Main Content Area - Generous Breathing Room */}
-      <main className="relative z-10 flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
+      <main id="main-content" tabIndex={-1} className="relative z-10 flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-8 pb-24 sm:py-10">
+        <Suspense fallback={<LoadingContent />}>
         {isFocusMode ? (
           <FocusModeView
             tasks={tasks}
@@ -586,109 +594,126 @@ export function App() {
         )}
           </>
         )}
+        </Suspense>
       </main>
 
-      {/* Global Modals */}
-      <CourseModal
-        course={selectedCourse}
-        isOpen={isCourseModalOpen}
-        onClose={() => setIsCourseModalOpen(false)}
-        onSave={handleSaveCourse}
-        onDelete={handleDeleteCourse}
-      />
+      <Suspense fallback={<LoadingContent floating />}>
+        {/* Global Modals */}
+        {isCourseModalOpen && (
+          <CourseModal
+            course={selectedCourse}
+            isOpen={isCourseModalOpen}
+            onClose={() => setIsCourseModalOpen(false)}
+            onSave={handleSaveCourse}
+            onDelete={handleDeleteCourse}
+          />
+        )}
 
-      <NoticeDetailModal
-        notice={selectedNotice && (notices.find(notice => notice.id === selectedNotice.id) ?? selectedNotice)}
-        isOpen={isNoticeModalOpen}
-        onClose={() => setIsNoticeModalOpen(false)}
-        onToggleStar={handleToggleNoticeStar}
-        onToggleRead={handleToggleNoticeRead}
-        onConvertToTask={handleConvertNoticeToTask}
-      />
+        {isNoticeModalOpen && (
+          <NoticeDetailModal
+            notice={selectedNotice && (notices.find(notice => notice.id === selectedNotice.id) ?? selectedNotice)}
+            isOpen={isNoticeModalOpen}
+            onClose={() => setIsNoticeModalOpen(false)}
+            onToggleStar={handleToggleNoticeStar}
+            onToggleRead={handleToggleNoticeRead}
+            onConvertToTask={handleConvertNoticeToTask}
+          />
+        )}
 
-      <TaskModal
-        task={selectedTask}
-        courses={courses}
-        tasks={tasks}
-        isOpen={isTaskModalOpen}
-        onClose={() => setIsTaskModalOpen(false)}
-        onSave={(task, duration, session) => handleSaveTask(task, selectedTask ?? undefined, duration, session)}
-        customCategories={customCategories}
-        onSaveCustomCategory={handleSaveCustomCategory}
-        onDeleteCustomCategory={handleDeleteCustomCategory}
-        onSelectTask={t => setSelectedTask(t)}
-        onFilterByTag={tagId => {
-          setHomeTagFilter(tagId);
-          setCurrentTab('home');
-          setIsTaskModalOpen(false);
-          showToast('🏷️ 已切换至主界面并按选定标签筛选待办');
-        }}
-        onStartTaskFocus={handleStartTaskFocus}
-      />
+        {isTaskModalOpen && (
+          <TaskModal
+            task={selectedTask}
+            courses={courses}
+            tasks={tasks}
+            isOpen={isTaskModalOpen}
+            onClose={() => setIsTaskModalOpen(false)}
+            onSave={(task, duration, session) => handleSaveTask(task, selectedTask ?? undefined, duration, session)}
+            customCategories={customCategories}
+            onSaveCustomCategory={handleSaveCustomCategory}
+            onDeleteCustomCategory={handleDeleteCustomCategory}
+            onSelectTask={t => setSelectedTask(t)}
+            onFilterByTag={tagId => {
+              setHomeTagFilter(tagId);
+              setCurrentTab('home');
+              setIsTaskModalOpen(false);
+              showToast('🏷️ 已切换至主界面并按选定标签筛选待办');
+            }}
+            onStartTaskFocus={handleStartTaskFocus}
+          />
+        )}
 
-      <SearchModal
-        isOpen={isSearchModalOpen}
-        onClose={() => setIsSearchModalOpen(false)}
-        courses={courses}
-        notices={notices}
-        tasks={tasks}
-        onSelectCourse={c => {
-          setSelectedCourse(c);
-          setIsCourseModalOpen(true);
-        }}
-        onSelectNotice={n => {
-          setSelectedNotice(n);
-          setIsNoticeModalOpen(true);
-        }}
-        onAskAI={query => {
-          setCurrentTab('ai');
-        }}
-      />
+        {isSearchModalOpen && (
+          <SearchModal
+            isOpen={isSearchModalOpen}
+            onClose={() => setIsSearchModalOpen(false)}
+            courses={courses}
+            notices={notices}
+            tasks={tasks}
+            onSelectCourse={c => {
+              setSelectedCourse(c);
+              setIsCourseModalOpen(true);
+            }}
+            onSelectNotice={n => {
+              setSelectedNotice(n);
+              setIsNoticeModalOpen(true);
+            }}
+            onAskAI={query => {
+              setCurrentTab('ai');
+            }}
+          />
+        )}
 
-      {/* Global Command Palette (Ctrl+P / Cmd+P) */}
-      <CommandPalette
-        isOpen={isCommandPaletteOpen}
-        onClose={() => setIsCommandPaletteOpen(false)}
-        onNavigateTab={tab => setCurrentTab(tab)}
-        onOpenNewTask={() => {
-          setSelectedTask(null);
-          setIsTaskModalOpen(true);
-        }}
-        onOpenNewCourse={() => {
-          setSelectedCourse(null);
-          setIsCourseModalOpen(true);
-        }}
-        onOpenSearch={() => setIsSearchModalOpen(true)}
-        onOpenPwaModal={() => setIsPwaModalOpen(true)}
-        onReloadLocalData={handleReloadLocalData}
-        onExportBackup={() => setBackupMode('export')}
-        onOpenImport={() => setBackupMode('import')}
-        onResetData={handleResetData}
-        onTriggerAIPrompt={prompt => {
-          setCurrentTab('ai');
-        }}
-        onOpenGroupMessageTodo={() => setIsGroupMessageModalOpen(true)}
-      />
+        {/* Global Command Palette (Ctrl+P / Cmd+P) */}
+        {isCommandPaletteOpen && (
+          <CommandPalette
+            isOpen={isCommandPaletteOpen}
+            onClose={() => setIsCommandPaletteOpen(false)}
+            onNavigateTab={tab => setCurrentTab(tab)}
+            onOpenNewTask={() => {
+              setSelectedTask(null);
+              setIsTaskModalOpen(true);
+            }}
+            onOpenNewCourse={() => {
+              setSelectedCourse(null);
+              setIsCourseModalOpen(true);
+            }}
+            onOpenSearch={() => setIsSearchModalOpen(true)}
+            onOpenPwaModal={() => setIsPwaModalOpen(true)}
+            onReloadLocalData={handleReloadLocalData}
+            onExportBackup={() => setBackupMode('export')}
+            onOpenImport={() => setBackupMode('import')}
+            onResetData={handleResetData}
+            onTriggerAIPrompt={prompt => {
+              setCurrentTab('ai');
+            }}
+            onOpenGroupMessageTodo={() => setIsGroupMessageModalOpen(true)}
+          />
+        )}
 
-      {/* AI Group Message Todo Extractor Modal */}
-      {showDeferredFeatures && <GroupMessageTodoModal
-        isOpen={isGroupMessageModalOpen}
-        onClose={() => setIsGroupMessageModalOpen(false)}
-        onImportToTasks={async (task) => {
-          await handleSaveTask(task);
-        }}
-        showToast={showToast}
-      />}
+        {/* AI Group Message Todo Extractor Modal */}
+        {showDeferredFeatures && <GroupMessageTodoModal
+          isOpen={isGroupMessageModalOpen}
+          onClose={() => setIsGroupMessageModalOpen(false)}
+          onImportToTasks={async (task) => {
+            await handleSaveTask(task);
+          }}
+          showToast={showToast}
+        />}
 
-      <PwaModal isOpen={isPwaModalOpen} onClose={() => setIsPwaModalOpen(false)} />
+        {isPwaModalOpen && <PwaModal isOpen onClose={() => setIsPwaModalOpen(false)} />}
 
-      {/* Shared Task Recipient Prompt Modal */}
-      <SharedTaskPromptModal
-        sharedTask={sharedTaskToPrompt}
-        isOpen={Boolean(sharedTaskToPrompt)}
-        onConfirm={handleConfirmImportSharedTask}
-        onClose={handleDismissSharedTask}
-      />
+        {/* Shared Task Recipient Prompt Modal */}
+        {sharedTaskToPrompt && (
+          <SharedTaskPromptModal
+            sharedTask={sharedTaskToPrompt}
+            isOpen={Boolean(sharedTaskToPrompt)}
+            onConfirm={handleConfirmImportSharedTask}
+            onClose={handleDismissSharedTask}
+          />
+        )}
+
+        {backupMode && <BackupDialog key={backupMode} mode={backupMode} onClose={() => setBackupMode(null)} />}
+      </Suspense>
 
       {/* Milestone Unlock Celebration Toast (Rich Badge Emblem Card + Chime + Quick Actions) */}
       <MilestoneUnlockToast
@@ -705,7 +730,6 @@ export function App() {
         }}
       />
 
-      {backupMode && <BackupDialog key={backupMode} mode={backupMode} onClose={() => setBackupMode(null)} />}
 
       {deletedCourse && (
         <div role="status" className="fixed bottom-24 md:bottom-20 right-4 z-50 flex gap-3 rounded-xl bg-white px-4 py-3 shadow-xl">

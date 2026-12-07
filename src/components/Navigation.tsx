@@ -115,6 +115,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                     key={tab.id}
                     id={`nav-desktop-${tab.id}`}
                     onClick={() => onSelectTab(tab.id)}
+                    aria-current={isActive ? 'page' : undefined}
                     className={cn(
                       'relative flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer select-none',
                       isActive
@@ -208,6 +209,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                   key={tab.id}
                   id={`nav-mobile-${tab.id}`}
                   onClick={() => onSelectTab(tab.id)}
+                    aria-current={isActive ? 'page' : undefined}
                   className={cn(
                     'flex flex-col items-center justify-center py-2 px-1 rounded-xl transition-all cursor-pointer relative',
                     isActive 

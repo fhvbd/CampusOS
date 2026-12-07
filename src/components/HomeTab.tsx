@@ -1,6 +1,8 @@
 import { showDeferredFeatures } from '../lib/featureVisibility';
 import { campusDate, campusWeekday, isCampusDueToday, normalizeCampusDeadline } from '../lib/campusClock';
 import React, { useState, useMemo } from 'react';
+import { lazy, Suspense } from 'react';
+import { DeferredChart, LoadingContent } from './LoadingContent';
 import { 
   BookOpen, 
   Clock, 
@@ -40,10 +42,10 @@ import { COURSE_COLOR_MAP, getFullDayName } from '../lib/utils';
 import { detectTaskAutoTag, getTaskTagIcon, TASK_TAG_RULES, getCategoryColorClasses } from '../lib/taskTags';
 import { copyTaskShareLink } from '../lib/taskShare';
 import { DailyDigest } from './DailyDigest';
-import { TaskInsights } from './TaskInsights';
-import { SmartStudyPlanModal } from './SmartStudyPlanModal';
 import { WeeklyGoalWidget } from './WeeklyGoalWidget';
 import { NotificationManager } from '../lib/notifications';
+const SmartStudyPlanModal = lazy(() => import('./SmartStudyPlanModal').then(module => ({ default: module.SmartStudyPlanModal })));
+const TaskInsights = lazy(() => import('./TaskInsights').then(module => ({ default: module.TaskInsights })));
 
 interface HomeTabProps {
   user: UserProfile;
@@ -595,12 +597,14 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       </div>
 
       {/* 3.5 Task Insights Dashboard (Recharts Weekly Completed vs Pending Trends & Productive Days) */}
-      <TaskInsights
-        tasks={tasks}
-        settings={settings}
-        onNavigateTab={onNavigateTab}
-        onSelectTask={onSelectTask}
-      />
+      <DeferredChart label="待办效率分析">
+        <TaskInsights
+          tasks={tasks}
+          settings={settings}
+          onNavigateTab={onNavigateTab}
+          onSelectTask={onSelectTask}
+        />
+      </DeferredChart>
 
       {/* 3. Main 2-Column Grid: Today's Courses & Tasks (Expanded Gaps) */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 lg:gap-10 items-start">
@@ -669,7 +673,8 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                           <div className="space-y-2">
                             <div className="flex items-center gap-2.5">
                               <h3 className="font-black text-base sm:text-lg text-slate-900 group-hover:text-blue-600 transition-colors">
-                                {course.course_name}
+                                <button type="button" className="text-left"
+                                  onClick={event => { event.stopPropagation(); onSelectCourse(course); }}>{course.course_name}</button>
                               </h3>
                               <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-slate-100/90 text-slate-700 border border-slate-200/80">
                                 {course.credits} 学分
@@ -1185,7 +1190,8 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                     <span className="text-[10px] text-slate-400 font-mono font-medium">{notice.publish_time.split(' ')[0]}</span>
                   </div>
                   <h4 className="text-xs font-bold text-slate-800 line-clamp-2 group-hover:text-blue-600 transition-colors leading-relaxed">
-                    {notice.title}
+                    <button type="button" className="text-left"
+                      onClick={event => { event.stopPropagation(); onSelectNotice(notice); }}>{notice.title}</button>
                   </h4>
                 </div>
               ))}
@@ -1197,17 +1203,21 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       </div>
 
       {/* 自习与备考计划弹窗 */}
-      <SmartStudyPlanModal
-        isOpen={isStudyPlanModalOpen}
-        onClose={() => setIsStudyPlanModalOpen(false)}
-        tasks={tasks}
-        courses={courses}
-        user={user}
-        settings={settings}
-        onNavigateTab={onNavigateTab}
-        onAddTask={onSaveTask}
-        showToast={showToast}
-      />
+      <Suspense fallback={<LoadingContent floating />}>
+        {isStudyPlanModalOpen && (
+          <SmartStudyPlanModal
+            isOpen={isStudyPlanModalOpen}
+            onClose={() => setIsStudyPlanModalOpen(false)}
+            tasks={tasks}
+            courses={courses}
+            user={user}
+            settings={settings}
+            onNavigateTab={onNavigateTab}
+            onAddTask={onSaveTask}
+            showToast={showToast}
+          />
+        )}
+      </Suspense>
 
     </div>
   );

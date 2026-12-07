@@ -1,7 +1,7 @@
 import { formatAiSource } from '../lib/aiContract';
 import { campusDate } from '../lib/campusClock';
 import React, { useState, useEffect, useRef } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion, MotionConfig } from 'motion/react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
@@ -30,6 +30,7 @@ import {
   PlanMode,
   StudyScheduleBlock 
 } from '../services/smartStudyPlanAI';
+import { DialogScope } from './DialogScope';
 
 interface SmartStudyPlanModalProps {
   isOpen: boolean;
@@ -161,8 +162,8 @@ export const SmartStudyPlanModal: React.FC<SmartStudyPlanModalProps> = ({
   const highPriorityTasks = tasks.filter(t => t.priority === 'high' && !t.is_completed);
 
   return (
-    <AnimatePresence>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
+    <MotionConfig reducedMotion="user">
+      <DialogScope label="自习与备考计划" onClose={closePlan} overlayClassName="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
         {/* Backdrop */}
         <motion.div
           initial={{ opacity: 0 }}
@@ -528,8 +529,8 @@ export const SmartStudyPlanModal: React.FC<SmartStudyPlanModalProps> = ({
           </div>
 
           {preview && (
-            <div className="absolute inset-0 z-30 grid place-items-center bg-slate-900/45 p-4">
-              <section role="dialog" aria-modal="true" aria-label="预览计划待办"
+            <DialogScope label="预览计划待办" onClose={() => { if (!saving.current) setPreview(null); }} overlayClassName="fixed inset-0 z-30 grid place-items-center bg-slate-900/45 p-4">
+              <section
                 className="flex max-h-full w-full max-w-2xl flex-col gap-3 rounded-2xl bg-white p-5 shadow-xl">
                 <h3 className="font-bold">预览计划待办 · {preview.length} 项</h3>
                 <ul className="min-h-0 space-y-3 overflow-y-auto text-sm">
@@ -550,7 +551,7 @@ export const SmartStudyPlanModal: React.FC<SmartStudyPlanModalProps> = ({
                   </button>
                 </div>
               </section>
-            </div>
+            </DialogScope>
           )}
 
           {/* 弹窗底部操作 */}
@@ -582,7 +583,7 @@ export const SmartStudyPlanModal: React.FC<SmartStudyPlanModalProps> = ({
             </div>
           </div>
         </motion.div>
-      </div>
-    </AnimatePresence>
+      </DialogScope>
+    </MotionConfig>
   );
 };
