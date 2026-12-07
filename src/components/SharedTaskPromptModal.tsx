@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { SharedTaskPayload } from '../lib/taskShare';
 import { detectTaskAutoTag, getTaskTagIcon } from '../lib/taskTags';
+import { DialogScope } from './DialogScope';
 
 interface SharedTaskPromptModalProps {
   sharedTask: SharedTaskPayload | null;
@@ -37,7 +38,7 @@ export const SharedTaskPromptModal: React.FC<SharedTaskPromptModalProps> = ({
   const isHigh = sharedTask.priority === 'high';
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200">
+    <DialogScope label="导入分享待办" onClose={onClose} overlayClassName="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200">
       <div 
         className="glass-panel rounded-3xl p-6 sm:p-8 max-w-lg w-full space-y-6 shadow-2xl border border-white/90 backdrop-blur-2xl relative overflow-hidden animate-in zoom-in-95 duration-200"
         onClick={(e) => e.stopPropagation()}
@@ -182,6 +183,6 @@ export const SharedTaskPromptModal: React.FC<SharedTaskPromptModalProps> = ({
           </button>
         </div>
       </div>
-    </div>
+    </DialogScope>
   );
 };

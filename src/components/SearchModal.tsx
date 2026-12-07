@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { Course, Notice, Task } from '../types';
 import { detectTaskAutoTag, getTaskTagIcon } from '../lib/taskTags';
+import { DialogScope } from './DialogScope';
 
 interface SearchModalProps {
   isOpen: boolean;
@@ -70,14 +71,14 @@ const SearchModalContent: React.FC<Omit<SearchModalProps, 'isOpen'>> = ({
   const totalResults = matchingCourses.length + matchingNotices.length + matchingTasks.length;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-md flex items-start justify-center p-4 pt-16 sm:pt-24">
+    <DialogScope label="全局搜索" onClose={onClose} overlayClassName="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-md flex items-start justify-center p-4 pt-16 sm:pt-24">
       <div className="glass-panel rounded-3xl max-w-xl w-full shadow-2xl border border-white/80 backdrop-blur-2xl overflow-hidden flex flex-col max-h-[80vh] animate-in fade-in zoom-in-95 duration-150">
         
         {/* Search Input */}
         <div className="p-4 sm:p-5 border-b border-white/60 bg-white/40 backdrop-blur-xl flex items-center gap-3">
           <Search className="h-5 w-5 text-blue-600 shrink-0" />
           <input
-            autoFocus
+            data-dialog-initial-focus
             type="text"
             value={query}
             onChange={e => setQuery(e.target.value)}
@@ -236,6 +237,6 @@ const SearchModalContent: React.FC<Omit<SearchModalProps, 'isOpen'>> = ({
         </div>
 
       </div>
-    </div>
+    </DialogScope>
   );
 };

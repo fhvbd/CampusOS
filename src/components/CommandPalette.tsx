@@ -28,6 +28,7 @@ import {
   MessageSquare
 } from 'lucide-react';
 import { TabType } from '../types';
+import { DialogScope } from './DialogScope';
 
 export interface CommandItem {
   id: string;
@@ -363,10 +364,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     }
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      } else if (e.key === 'ArrowDown') {
+      if (e.target !== inputRef.current || e.isComposing) return;
+      if (e.key === 'ArrowDown') {
         e.preventDefault();
         setSelectedIndex(prev => (prev < filteredCommands.length - 1 ? prev + 1 : 0));
       } else if (e.key === 'ArrowUp') {
@@ -382,7 +381,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, selectedIndex, filteredCommands, onClose]);
+  }, [isOpen, selectedIndex, filteredCommands]);
 
   // Scroll active item into view
   useEffect(() => {
@@ -397,7 +396,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-md flex items-start justify-center p-4 pt-16 sm:pt-24 animate-in fade-in duration-200">
+    <DialogScope label="快捷指令" onClose={onClose} overlayClassName="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-md flex items-start justify-center p-4 pt-16 sm:pt-24 animate-in fade-in duration-200">
       <div 
         className="glass-panel rounded-3xl max-w-2xl w-full shadow-2xl border border-white/80 backdrop-blur-2xl overflow-hidden flex flex-col max-h-[82vh] animate-in zoom-in-95 duration-150"
         onClick={e => e.stopPropagation()}
@@ -412,7 +411,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           <div className="flex-1 flex items-center gap-2">
             <input
               ref={inputRef}
-              autoFocus
+              data-dialog-initial-focus
               type="text"
               value={query}
               onChange={e => setQuery(e.target.value)}
@@ -540,6 +539,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         </div>
 
       </div>
-    </div>
+    </DialogScope>
   );
 };
