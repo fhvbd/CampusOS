@@ -76,6 +76,11 @@ export function getEfficiencyRating(score: number): {
 
 const EMPTY_HISTORY: PomodoroHistoryRecord[] = [];
 
+export interface FocusSessionIdentity {
+  id: string;
+  endedAt: Date;
+}
+
 async function addRecord(record: PomodoroHistoryRecord) {
   const records = await repository.update('focusHistory', current => {
     const history = current ?? [];
@@ -86,10 +91,10 @@ async function addRecord(record: PomodoroHistoryRecord) {
   return records;
 }
 
-export function createTaskFocusRecord(taskId: string, title: string, durationMinutes: number): PomodoroHistoryRecord {
-  const now = new Date();
+export function createTaskFocusRecord(taskId: string, title: string, durationMinutes: number, session?: FocusSessionIdentity): PomodoroHistoryRecord {
+  const now = session?.endedAt ?? new Date();
   return {
-    id: `hist_manual_${crypto.randomUUID()}`,
+    id: session?.id ?? `hist_manual_${crypto.randomUUID()}`,
     date: campusDate(now),
     time: campusTime(now),
     subject: title,

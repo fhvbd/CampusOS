@@ -44,7 +44,8 @@ import {
   Clock
 } from 'lucide-react';
 import { Course, Task } from '../types';
-import { generateSessionSummary, SessionSummaryData, FollowUpStudyTopic } from '../services/sessionSummaryAI';
+import { formatAiSource } from '../lib/aiContract';
+import { buildSessionSummary, generateSessionSummary, SessionSummaryData, FollowUpStudyTopic } from '../services/sessionSummaryAI';
 import { PomodoroHistoryService } from '../services/pomodoroHistory';
 import { PomodoroHistoryModal } from './PomodoroHistoryModal';
 import { GlobalSoundscapeEngine, SOUNDSCAPE_OPTIONS, SoundscapeOption } from '../lib/soundscapes';
@@ -109,16 +110,21 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
   const [mode, setMode] = useState<PomodoroMode>('work');
   const [timeLeft, setTimeLeft] = useState<number>(defaultMinutes * 60);
   const [isRunning, setIsRunning] = useState<boolean>(false);
+  const elapsedWorkSeconds = useRef(0);
+  const lastCountdownTick = useRef<number | null>(null);
   
   // Bound Task for Focus Session
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(activeTaskId || null);
+  const synchronizedTask = useRef<string | null | undefined>(undefined);
 
   // Current study subject / course
   const [selectedSubject, setSelectedSubject] = useState<string>('自由专注自习');
 
   // Synchronize when activeTaskId prop changes
   useEffect(() => {
-    if (activeTaskId !== undefined) {
+    if (activeTaskId !== undefined && synchronizedTask.current !== activeTaskId) {
+      if (activeTaskId && !tasks.some(task => task.id === activeTaskId)) return;
+      synchronizedTask.current = activeTaskId;
       setSelectedTaskId(activeTaskId);
       if (activeTaskId) {
         const target = tasks.find(t => t.id === activeTaskId);
@@ -161,6 +167,8 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
     id: record.id, time: record.time, subject: record.subject, duration: record.durationMinutes,
   }));
   const [pendingSession, setPendingSession] = useState<{ summary: SessionSummaryData; endedAt: Date; taskId?: string } | null>(null);
+  const [lastSavedSession, setLastSavedSession] = useState<string | null>(null);
+  const savingSession = useRef(false);
   const [showLogs, setShowLogs] = useState<boolean>(false);
 
   const [showSettings, setShowSettings] = useState<boolean>(false);
@@ -207,6 +215,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
       setIsRunning(false);
       setShowBreakSuggestion(false);
       if (mode === 'work') {
+        elapsedWorkSeconds.current = 0;
         setTimeLeft(workDuration * 60);
       } else if (mode === 'shortBreak') {
         setTimeLeft(shortBreakDuration * 60);
@@ -294,7 +303,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
 
   // Helper to generate and display a session summary
   const triggerSummaryGeneration = (targetSubject: string = selectedSubject, durationMins: number = workDuration) => {
-    const summary = generateSessionSummary({
+    const summary = buildSessionSummary({
       subject: targetSubject,
       duration: durationMins,
       completedSessionsToday: Math.max(1, completedSessions),
@@ -304,10 +313,10 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
     });
     setActiveSessionSummary(summary);
     setShowSummaryModal(true);
-    if (onSessionComplete) {
-      onSessionComplete(summary);
-    }
-    return summary;
+    void generateSessionSummary(summary).then(result => {
+      setActiveSessionSummary(current => current?.id === result.id ? result : current);
+      onSessionComplete?.(result);
+    });
   };
 
   const totalTimeForMode = 
@@ -348,6 +357,9 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
 
   // 历史落库后再显示本轮报告和休息建议。
   const finishWorkSession = React.useCallback(async (commit: NonNullable<typeof pendingSession>) => {
+    if (savingSession.current) return;
+    savingSession.current = true;
+    setLastSavedSession(null);
     const { summary, endedAt, taskId } = commit;
     let saved;
     try {
@@ -355,8 +367,11 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
     } catch {
       setPendingSession(commit);
       return;
+    } finally {
+      savingSession.current = false;
     }
     setPendingSession(null);
+    setLastSavedSession(`专注 ${summary.durationMinutes} 分钟已保存到本机`);
     setShowBreakSuggestion(true);
     const day = summarizeFocusDay(saved, campusDate(endedAt));
     const nextTotalMinutes = day.totalMinutes;
@@ -385,12 +400,14 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
       } catch (e) {}
     }
 
-    setActiveSessionSummary(summary);
+    const committedSummary = { ...summary, completedSessionsToday: nextCompleted, totalFocusMinutesToday: nextTotalMinutes };
+    setActiveSessionSummary(committedSummary);
     setShowSummaryModal(true);
 
-    if (onSessionComplete) {
-      onSessionComplete(summary);
-    }
+    void generateSessionSummary(committedSummary).then(result => {
+      setActiveSessionSummary(current => current?.id === result.id ? result : current);
+      onSessionComplete?.(result);
+    });
 
     if (onIntervalEnd) {
       onIntervalEnd('work', summary.durationMinutes);
@@ -405,30 +422,39 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
     }
   }, [focusPushEnabled, longBreakDuration, shortBreakDuration, onFiftyMinuteBreakNotification, onSessionComplete, onIntervalEnd, onSuggestBreak]);
 
+  // 保留计时基准，避免其他界面刷新时丢失两次倒计时之间的时间。
+  useEffect(() => {
+    lastCountdownTick.current = isRunning ? performance.now() : null;
+  }, [isRunning, mode]);
+
   useEffect(() => {
     let interval: NodeJS.Timeout | null = null;
 
     if (isRunning && timeLeft > 0) {
+      let remaining = timeLeft;
       interval = setInterval(() => {
-        setTimeLeft(prev => {
-          // Focus Push gentle notification at 60s remaining
-          if ((prev === 61 || prev === 60) && mode === 'work' && focusPushEnabled && !hasSentAboutToEndPush) {
-            setHasSentAboutToEndPush(true);
-            if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-              try {
-                new Notification('⏰ 专注即将结束提醒 (Focus Push)', {
-                  body: `您在【${selectedSubject}】的自习还剩 1 分钟！准备休息，或延长专注？`,
-                  tag: 'focus-push-end',
-                });
-              } catch (e) {}
-            }
+        const now = performance.now();
+        const lastTick = lastCountdownTick.current ?? now;
+        const elapsed = Math.floor((now - lastTick) / 1000);
+        if (elapsed < 1) return;
+        lastCountdownTick.current = lastTick + elapsed * 1000;
+        const previous = remaining;
+        remaining = Math.max(0, remaining - elapsed);
+        if (mode === 'work') elapsedWorkSeconds.current += previous - remaining;
+        // 剩余一分钟时提示休息或延长本轮专注。
+        if (previous >= 60 && remaining > 0 && remaining <= 60 && mode === 'work' && focusPushEnabled && !hasSentAboutToEndPush) {
+          setHasSentAboutToEndPush(true);
+          if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+            try {
+              new Notification('⏰ 专注即将结束提醒 (Focus Push)', {
+                body: `您在【${selectedSubject}】的自习还剩 1 分钟！准备休息，或延长专注？`,
+                tag: 'focus-push-end',
+              });
+            } catch { /* 系统通知失败不影响计时。 */ }
           }
+        }
 
-          if (prev <= 1) {
-            return 0;
-          }
-          return prev - 1;
-        });
+        setTimeLeft(remaining);
       }, 1000);
     } else if (timeLeft === 0 && isRunning) {
       setIsRunning(false);
@@ -436,18 +462,24 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
       playAlertSound('finish');
 
       if (mode === 'work') {
+        const duration = Math.floor(elapsedWorkSeconds.current / 60);
+        elapsedWorkSeconds.current = 0;
+        if (duration === 0) {
+          setTimeLeft(workDuration * 60);
+          return;
+        }
         const nextCompleted = completedSessions + 1;
-        const nextTotalMinutes = totalFocusMinutes + workDuration;
-        const summary = { ...generateSessionSummary({
+        const nextTotalMinutes = totalFocusMinutes + duration;
+        const summary = { ...buildSessionSummary({
           subject: selectedSubject,
-          duration: workDuration,
+          duration,
           completedSessionsToday: nextCompleted,
           totalFocusMinutesToday: nextTotalMinutes,
-          tasks,
+          tasks: activeTask ? [activeTask] : [],
           courses,
         }), id: `summary_${crypto.randomUUID()}` };
 
-        void finishWorkSession({ summary, endedAt: new Date(), taskId: activeTask?.id });
+        void finishWorkSession({ summary, endedAt: new Date(), taskId: selectedTaskId ?? undefined });
       } else {
         // Break finished, ready for next work session
         if (onIntervalEnd) {
@@ -461,7 +493,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
     return () => {
       if (interval) clearInterval(interval);
     };
-  }, [isRunning, timeLeft, mode, workDuration, shortBreakDuration, longBreakDuration, completedSessions, selectedSubject, totalFocusMinutes, tasks, courses, onIntervalEnd, focusPushEnabled, hasSentAboutToEndPush, activeTask?.id, finishWorkSession, playAlertSound]);
+  }, [isRunning, timeLeft, mode, workDuration, shortBreakDuration, longBreakDuration, completedSessions, selectedSubject, totalFocusMinutes, activeTask, selectedTaskId, courses, onIntervalEnd, focusPushEnabled, hasSentAboutToEndPush, finishWorkSession, playAlertSound]);
 
   // Switch Mode
   const switchMode = (newMode: PomodoroMode) => {
@@ -469,6 +501,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
     setMode(newMode);
     setShowBreakSuggestion(false);
     if (newMode === 'work') {
+      elapsedWorkSeconds.current = 0;
       setTimeLeft(workDuration * 60);
     } else if (newMode === 'shortBreak') {
       setTimeLeft(shortBreakDuration * 60);
@@ -481,6 +514,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
     setIsRunning(false);
     setShowBreakSuggestion(false);
     if (mode === 'work') {
+      elapsedWorkSeconds.current = 0;
       setTimeLeft(workDuration * 60);
     } else if (mode === 'shortBreak') {
       setTimeLeft(shortBreakDuration * 60);
@@ -508,6 +542,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
     setWorkDuration(mins);
     if (mode === 'work') {
       setIsRunning(false);
+      elapsedWorkSeconds.current = 0;
       setTimeLeft(mins * 60);
     }
   };
@@ -519,6 +554,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
         这次专注尚未保存。{' '}
         <button className="underline" onClick={() => void finishWorkSession(pendingSession)}>重试保存</button>
       </p>}
+      {lastSavedSession && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{lastSavedSession}</p>}
       {/* Header bar */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
@@ -868,7 +904,10 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
                         onChange={e => {
                           const v = Math.max(1, parseInt(e.target.value) || 1);
                           setWorkDuration(v);
-                          if (mode === 'work' && !isRunning) setTimeLeft(v * 60);
+                          if (mode === 'work' && !isRunning) {
+                            elapsedWorkSeconds.current = 0;
+                            setTimeLeft(v * 60);
+                          }
                         }}
                         className="w-full px-3 py-1.5 rounded-xl border border-white/90 bg-white font-mono font-bold text-slate-800 text-center"
                       />
@@ -1119,7 +1158,11 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
             {/* Play/Pause/Reset Action Buttons */}
             <div className="flex items-center gap-3 mt-5">
               <button
-                onClick={() => setIsRunning(!isRunning)}
+                onClick={() => {
+                  if (!isRunning && timeLeft === 0 && mode === 'work') setTimeLeft(workDuration * 60);
+                  setIsRunning(!isRunning);
+                }}
+                disabled={Boolean(pendingSession)}
                 className={`flex items-center gap-2 px-6 py-3 rounded-2xl text-xs sm:text-sm font-black transition-all cursor-pointer shadow-lg active:scale-95 border border-white/40 ${
                   isRunning
                     ? 'bg-amber-500 hover:bg-amber-600 text-white shadow-amber-500/30'
@@ -1258,7 +1301,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
                       </span>
                     </div>
                     <p className="text-[11px] text-slate-500 font-medium">
-                      AI 自动复盘专注成果并推荐后续进阶学习主题
+                      {activeSessionSummary.ai ? formatAiSource(activeSessionSummary.ai) : '本机专注记录与学习建议'}
                     </p>
                   </div>
                 </div>
@@ -1333,7 +1376,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-black text-slate-800 flex items-center gap-1.5">
                       <Lightbulb className="h-4 w-4 text-amber-500" />
-                      <span>AI 推荐后续进阶学习主题 (Follow-up Topics)</span>
+                      <span>后续学习主题</span>
                     </span>
                     <span className="text-[10px] text-slate-400 font-medium">基于《{activeSessionSummary.subject}》智能解析</span>
                   </div>

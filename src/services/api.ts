@@ -4,7 +4,6 @@ import {
   Task, 
   UserProfile, 
   AppSettings, 
-  ChatMessage, 
   CustomTaskCategory,
   LeaderboardStudent,
   FocusLeaderboardData
@@ -15,8 +14,12 @@ import { campusDate, normalizeCampusDeadline } from '../lib/campusClock';
 
 import { repository, RepositoryConflictError } from '../storage/repository';
 import { summarizeFocusDay } from '../storage/focusStatistics';
-import { createTaskFocusRecord } from './pomodoroHistory';
+import { createTaskFocusRecord, type FocusSessionIdentity } from './pomodoroHistory';
 import { checkAndEmitNewlyUnlockedMilestones } from '../lib/focusMilestones';
+import { awardTaskXp, calculateLevelInfo, getTaskCompletionXp } from '../lib/levelSystem';
+import { generateNextRecurringTask } from '../lib/recurringTasks';
+import { detectTaskAutoTag } from '../lib/taskTags';
+import type { DomainValues } from '../storage/database';
 
 export const LOCAL_USER_DEFAULT: UserProfile = {
   student_id: '', username: '本机用户', university: '', college: '', major: '', grade: '', class_name: '',
@@ -37,33 +40,62 @@ function replaceItem<T extends { id: string }>(items: T[], item: T, prepend = fa
 
 const CORE_DOMAINS = ['user', 'settings', 'courses', 'tasks', 'notices'] as const;
 
-type BusinessBackup = Partial<{
-  user: UserProfile;
-  settings: AppSettings;
-  courses: Course[];
-  tasks: Task[];
-  notices: Notice[];
-}>;
+const COURSE_DELETION_DOMAINS = ['courses', 'tasks', 'customCategories', 'calendarOverrides'] as const;
 
-function mergeItems<T extends { id: string }>(current: T[], incoming: T[] | undefined) {
-  const items = new Map(current.map(item => [item.id, item]));
-  let added = 0;
-  let updated = 0;
-  if (Array.isArray(incoming)) {
-    for (const item of incoming) {
-      if (!item?.id) continue;
-      if (items.has(item.id)) updated++;
-      else added++;
-      items.set(item.id, { ...items.get(item.id), ...item });
-    }
-  }
-  return { items: [...items.values()], added, updated };
+function courseDeletionImpact(current: DomainValues, id: string) {
+  return {
+    taskIds: (current.tasks ?? []).filter(task => task.course_id === id).map(task => task.id).sort(),
+    categoryIds: (current.customCategories ?? []).filter(category => category.course_id === id).map(category => category.id).sort(),
+    overrides: Object.fromEntries(Object.entries(current.calendarOverrides ?? {}).filter(([, move]) => move.type === 'course' && move.id === id)),
+  };
+}
+
+type CourseDeletionImpact = ReturnType<typeof courseDeletionImpact>;
+interface DeletedCourse {
+  course: Course;
+  index: number;
+  tasks: Task[];
+  categories: CustomTaskCategory[];
+  overrides: CourseDeletionImpact['overrides'];
+}
+
+function detachCourse<T extends { course_id?: string; course_name?: string }>(item: T): T {
+  const { course_id, course_name, ...rest } = item;
+  return rest as T;
+}
+
+function restoreCourseLinks<T extends { id: string; course_id?: string; course_name?: string }>(items: T[], originals: T[]) {
+  const previous = new Map(originals.map(item => [item.id, item]));
+  return items.map(item => {
+    const original = previous.get(item.id);
+    return original && !item.course_id && !item.course_name
+      ? { ...item, course_id: original.course_id, course_name: original.course_name }
+      : item;
+  });
 }
 
 function normalizeTask(task: Task): Task {
   const { completed, is_completed, ...fields } = task;
   const deadline = task.deadline && normalizeCampusDeadline(task.deadline);
   return { ...fields, deadline: deadline || task.deadline, is_completed: is_completed ?? completed ?? false };
+}
+
+function changeTaskCompletion(tasks: Task[], edited: Task, previous: Task | undefined, savedUser?: UserProfile) {
+  const user = { ...LOCAL_USER_DEFAULT, ...savedUser };
+  const completed = edited.is_completed;
+  const xp = user.xp ?? 0;
+  const award = completed ? awardTaskXp(xp, edited) : undefined;
+  const newXp = award?.newXp ?? Math.max(0, xp - (previous?.completion_reward_xp ?? getTaskCompletionXp(previous)));
+  const task = normalizeTask({ ...edited, completion_revision: (previous?.completion_revision ?? 0) + 1,
+    completion_reward_xp: award?.gainedXp, completed_at: completed ? new Date().toISOString() : undefined });
+  const next = completed ? generateNextRecurringTask(task) ?? undefined : undefined;
+  // 旧版本的后继使用随机 ID，按系列和期数识别，保留已编辑的日期和内容。
+  const exists = next && tasks.some(item => item.id === next.id || (
+    item.parent_recurring_id === next.parent_recurring_id && item.recurrence_streak === next.recurrence_streak));
+  const updated = previous ? tasks.map(item => item.id === task.id ? task : item) : [task, ...tasks];
+  return { changes: { tasks: next && !exists ? [next, ...updated] : updated,
+    user: { ...user, xp: newXp, level: award?.newLevel ?? calculateLevelInfo(newXp).level } },
+  result: { task, award, next: exists ? undefined : next } };
 }
 
 export const CampusAPI = {
@@ -80,28 +112,93 @@ export const CampusAPI = {
   getCourses: async () => repository.get('courses') ?? [],
   saveCourse: (course: Course, original?: Course) =>
     repository.update('courses', current => replaceItem(current ?? [], course, false, original)),
-  deleteCourse: (id: string) => repository.update('courses', current => (current ?? []).filter(course => course.id !== id)),
+  previewCourseDeletion: async (id: string) => courseDeletionImpact(await repository.read(COURSE_DELETION_DOMAINS), id),
+  deleteCourse: (id: string, expected: CourseDeletionImpact) => repository.transact<DeletedCourse>(COURSE_DELETION_DOMAINS, current => {
+    const courses = current.courses ?? [];
+    const index = courses.findIndex(item => item.id === id);
+    if (index < 0) throw new RepositoryConflictError();
+    const impact = courseDeletionImpact(current, id);
+    if (JSON.stringify(impact) !== JSON.stringify(expected)) throw new RepositoryConflictError();
+    const tasks = current.tasks ?? [];
+    const categories = current.customCategories ?? [];
+    const calendarOverrides = { ...current.calendarOverrides };
+    for (const key of Object.keys(impact.overrides)) delete calendarOverrides[key];
+    return {
+      changes: {
+        courses: courses.filter(course => course.id !== id),
+        tasks: tasks.map(task => task.course_id === id ? detachCourse(task) : task),
+        customCategories: categories.map(category => category.course_id === id ? detachCourse(category) : category),
+        calendarOverrides,
+      },
+      result: { course: courses[index], index, tasks: tasks.filter(task => task.course_id === id),
+        categories: categories.filter(category => category.course_id === id), overrides: impact.overrides },
+    };
+  }),
+  restoreCourse: (deleted: DeletedCourse) => repository.transact(COURSE_DELETION_DOMAINS, current => {
+    const courses = [...(current.courses ?? [])];
+    if (courses.some(course => course.id === deleted.course.id)) throw new RepositoryConflictError();
+    courses.splice(deleted.index, 0, deleted.course);
+    return { changes: { courses, tasks: restoreCourseLinks(current.tasks ?? [], deleted.tasks),
+      customCategories: restoreCourseLinks(current.customCategories ?? [], deleted.categories),
+      calendarOverrides: { ...deleted.overrides, ...current.calendarOverrides } }, result: undefined };
+  }),
 
   getNotices: async () => repository.get('notices') ?? [],
   toggleNoticeRead: (id: string) => repository.update('notices', current =>
     (current ?? []).map(notice => notice.id === id ? { ...notice, is_read: !notice.is_read } : notice)),
   toggleNoticeStar: (id: string) => repository.update('notices', current =>
     (current ?? []).map(notice => notice.id === id ? { ...notice, is_starred: !notice.is_starred } : notice)),
+  convertNoticeToTask: (id: string) => repository.transact(['notices', 'tasks'], current => {
+    const notice = current.notices?.find(item => item.id === id);
+    if (!notice) throw new RepositoryConflictError();
+    const tasks = current.tasks ?? [];
+    const description = `来自通知《${notice.title}》：\n${notice.summary}`;
+    const existing = tasks.find(task => task.source_notice_id === id) ??
+      tasks.find(task => !task.source_notice_id && task.description === description && task.title === `【待办】${notice.title.slice(0, 30)}`);
+    if (existing) {
+      const task = { ...existing, source_notice_id: id };
+      const changes = existing.source_notice_id ? {} : { tasks: replaceItem(tasks, task) };
+      return { changes, result: { task, created: false } };
+    }
+    const title = `【待办】${notice.title.slice(0, 30)}`;
+    const tag = detectTaskAutoTag(title, notice.category === 'academic' ? 'homework' : 'campus');
+    const task: Task = { id: `t_${crypto.randomUUID()}`, title, description, source_notice_id: id,
+      category: tag.category, priority: notice.is_urgent ? 'high' : 'medium',
+      deadline: normalizeCampusDeadline(notice.deadline ?? '') ?? campusDate(), created_at: campusDate(),
+      is_completed: false, auto_tag_label: tag.label, auto_tag_icon: tag.iconName };
+    return { changes: { tasks: [task, ...tasks] }, result: { task, created: true } };
+  }),
 
   getTasks: async () => repository.get('tasks') ?? [],
-  saveTask: async (task: Task, original?: Task, focusMinutes?: number) => {
-    const domains = focusMinutes ? ['tasks', 'focusHistory'] as const : ['tasks'] as const;
-    const focusRecord = focusMinutes ? createTaskFocusRecord(task.id, task.title, focusMinutes) : undefined;
+  saveTask: async (task: Task, original?: Task, focusMinutes?: number, session?: FocusSessionIdentity) => {
+    const domains = focusMinutes ? ['tasks', 'user', 'focusHistory'] as const : ['tasks', 'user'] as const;
+    const focusRecord = focusMinutes ? createTaskFocusRecord(task.id, task.title, focusMinutes, session) : undefined;
     const result = await repository.transact(domains, current => {
-      const tasks = replaceItem(current.tasks ?? [], normalizeTask(task), true, original);
+      const tasks = current.tasks ?? [];
+      const previous = tasks.find(item => item.id === task.id);
+      if (focusRecord && current.focusHistory?.some(record => record.id === focusRecord.id)) {
+        return { changes: {}, result: { tasks, focusHistory: undefined } };
+      }
+      const edited = normalizeTask({ ...previous, ...task });
+      if (original && JSON.stringify(original) !== JSON.stringify(previous)) throw new RepositoryConflictError();
+      const changes = edited.is_completed !== (previous?.is_completed ?? false)
+        ? changeTaskCompletion(tasks, edited, previous, current.user).changes
+        : { tasks: replaceItem(tasks, edited, true) };
       const focusHistory = focusRecord ? [focusRecord, ...(current.focusHistory ?? [])] : undefined;
-      return { changes: { tasks, focusHistory }, result: { tasks, focusHistory } };
+      return { changes: { ...changes, focusHistory }, result: { tasks: changes.tasks, focusHistory } };
     });
     if (result.focusHistory) void checkAndEmitNewlyUnlockedMilestones(result.focusHistory).catch(() => undefined);
     return result.tasks;
   },
-  toggleTaskCompleted: (id: string) => repository.update('tasks', current =>
-    (current ?? []).map(task => task.id === id ? { ...task, is_completed: !task.is_completed } : task)),
+  setTaskCompleted: (id: string, completed: boolean, expectedRevision: number) =>
+    repository.transact<{ task: Task; award?: ReturnType<typeof awardTaskXp>; next?: Task } | undefined>(['tasks', 'user'], current => {
+      const tasks = current.tasks ?? [];
+      const previous = tasks.find(task => task.id === id);
+      if (!previous || previous.is_completed === completed || (previous.completion_revision ?? 0) !== expectedRevision) {
+        return { changes: {}, result: undefined };
+      }
+      return changeTaskCompletion(tasks, { ...previous, is_completed: completed }, previous, current.user);
+    }),
   deleteTask: (id: string) => repository.update('tasks', current => (current ?? []).filter(task => task.id !== id)),
   reorderTasks: (tasks: Task[]) => {
     const positions = new Map(tasks.map((task, index) => [task.id, index]));
@@ -127,50 +224,6 @@ export const CampusAPI = {
     },
     result: undefined,
   })),
-
-  importAndMergeData: (backupData: BusinessBackup) => repository.transact(CORE_DOMAINS, current => {
-    const courses = mergeItems(current.courses ?? [], backupData.courses);
-    const tasks = mergeItems(current.tasks ?? [], backupData.tasks);
-    const notices = mergeItems(current.notices ?? [], backupData.notices);
-    const changes = {
-      user: { ...LOCAL_USER_DEFAULT, ...current.user, ...backupData.user },
-      settings: { ...LOCAL_SETTINGS_DEFAULT, ...current.settings, ...backupData.settings },
-      courses: courses.items,
-      tasks: tasks.items.map(normalizeTask),
-      notices: notices.items,
-    };
-    return { changes, result: {
-      ...changes,
-      stats: {
-        addedCourses: courses.added, updatedCourses: courses.updated,
-        addedTasks: tasks.added, updatedTasks: tasks.updated,
-        addedNotices: notices.added, updatedNotices: notices.updated,
-      },
-    } };
-  }),
-
-  // AI Chat and Tool Request
-  sendAIChat: async (message: string, context?: any): Promise<{ reply: string; suggested_actions?: string[] }> => {
-    try {
-      const res = await fetch('/api/ai/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message, context }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        return {
-          reply: data.reply || data.data?.reply || '已收到您的请求。',
-          suggested_actions: data.suggested_actions,
-        };
-      }
-    } catch (e) {
-      console.warn('[CampusOS AI] Server API error, using built-in engine', e);
-    }
-
-    // Built-in intelligent campus engine response fallback
-    return generateFallbackAIResponse(message, context);
-  },
 
   // 12. Global Focus Leaderboard (Campus-wide peer ranking)
   getFocusLeaderboard: async (userFocusMinutes?: number): Promise<FocusLeaderboardData> => {
@@ -382,84 +435,5 @@ function buildRealisticFocusLeaderboard(userFocusMinutes?: number): FocusLeaderb
       percentile,
       minutesToNextRank: minutesToNext,
     },
-  };
-}
-
-function generateFallbackAIResponse(message: string, context?: any): { reply: string; suggested_actions?: string[] } {
-  const lower = message.toLowerCase();
-
-  if (message.includes('高数') || message.includes('数学') || message.includes('微积分')) {
-    return {
-      reply: `### 📐 高等数学复习与考点精析
-
-根据教学进度与往年大纲，高等数学的核心考点包括：
-1. **极限与连续性**：掌握洛必达法则、重要极限 $\\lim_{x \\to 0}\\frac{\\sin x}{x}=1$、等价无穷小替换。
-2. **微分中值定理**：罗尔定理、拉格朗日中值定理在方程根与不等式证明中的综合应用。
-3. **不定积分与定积分**：换元积分法（三角代换/分部积分法）是必考大题。
-
-💡 **复习建议**：
-• 建议每天抽 45 分钟刷课后 A 组习题；
-• 重点注意易错点：分段函数在分界点处的可导性判定。`,
-      suggested_actions: ['添加高数刷题到待办', '生成高数重点公式速记卡', '查看本周高数课程安排'],
-    };
-  }
-
-  if (message.includes('数据结构') || message.includes('算法') || message.includes('链表') || message.includes('树') || message.includes('排序')) {
-    return {
-      reply: `### 💻 数据结构与算法核心要点
-
-针对计算机专业核心必考课程《数据结构与算法》：
-1. **线性结构**：单链表倒置、双向链表插入/删除、循环队列满/空判别条件。
-2. **树与二叉树**：前中后序遍历递归与非递归写法、二叉搜索树（BST）、平衡树（AVL）平衡因子计算、哈夫曼编码。
-3. **图论算法**：Dijkstra 最短路径、Kruskal/Prim 最小生成树、拓扑排序与关键路径（AOE网）。
-
-🛠️ **实验提示**：OJ平台在线评测注意处理空指针及边界 $n=0, n=1$ 的情况。`,
-      suggested_actions: ['创建OJ算法打卡任务', '总结二叉树非递归遍历模板', '生成数据结构期末题库'],
-    };
-  }
-
-  if (message.includes('奖学金') || message.includes('国奖') || message.includes('评优')) {
-    return {
-      reply: `### 🏆 校园奖学金申报与评审全景指引
-
-1. **国家奖学金 (10,000元/人)**：
-   • 核心门槛：前一学年综合测评成绩与专业 GPA 均在前 10%，无任何不及格科目。
-   • 关键加分项：国家级学科竞赛（如 ACM-ICPC、挑战杯、互联网+、数学建模等）、高水平论文或发明专利。
-2. **国家励志奖学金 (6,000元/人)**：面向通过家庭经济困难认定的品学兼优学生。
-3. **申报时间节点**：个人网上申报截止 9月10日 18:00，请提前准备好综测得分表与佐证扫描件！`,
-      suggested_actions: ['打开奖学金评选通知详情', '将奖学金材料准备加入待办', '查询当前GPA与学分排名'],
-    };
-  }
-
-  if (message.includes('考研') || message.includes('保研') || message.includes('专升本') || message.includes('规划')) {
-    return {
-      reply: `### 🎓 计算机/工科专业升学全流程规划指南
-
-**大一阶段（打牢基石）**：
-• 守住 GPA 核心线（目标 ≥ 3.8），高等数学、大学物理、程序设计等核心课千万不能掉队；
-• 争取大一上学期一次性高分通过英语四级（目标 550+）。
-
-**大二阶段（竞赛与进阶）**：
-• 积极组队参加国家级学科竞赛（蓝桥杯、数学建模、智能车竞赛）；
-• 尝试申请大学生创新创业训练计划（大创）项目，进入学院科研实验室。
-
-**大三至大四（冲刺保研/统考）**：
-• 5-7月准备各大高校夏令营与推免资格确认；
-• 统考同学在 3月 前完成数学一/专业课第一轮全景复习。`,
-      suggested_actions: ['制定本学期GPA冲刺计划', '查看实验室预约公告', '规划英语四六级备考日程'],
-    };
-  }
-
-  return {
-    reply: `### 🤖 CampusOS 智能校园助手
-
-您好！我是您的智能校园学习与生活助手。我可以为您提供以下服务：
-- 📚 **课程与复习**：课程重难点提炼、课件速读、考点模拟题生成
-- 📅 **学习规划**：基于您的课表定制专属作息与周复习时间表
-- 🏛️ **校园政策解答**：学分认定、选课规则、奖学金评定细则、补考流程
-- 💼 **竞赛与求职**：挑战杯商业计划书、实习简历 STAR 法则润色
-
-您可以直接向我提问，或点击上方的快捷功能卡片开始！`,
-    suggested_actions: ['为我制定本周学习计划', '提炼高等数学考试重点', '查看最新教务通知'],
   };
 }

@@ -1,3 +1,4 @@
+import { parseAiJson, requestAi, resolveAiTool } from './aiClient';
 import { campusDate } from '../lib/campusClock';
 import { 
   RawGroupMessage, 
@@ -247,58 +248,41 @@ export const GroupMessageAIService = {
       }
     }
 
-    // 2. 调用系统 AI 网关（如有网络且服务器可用）
-    try {
-      const prompt = `${PROMPTS.MESSAGE_TODO_EXTRACT_PROMPT}
+    const prompt = `${PROMPTS.MESSAGE_TODO_EXTRACT_PROMPT}
 
 【输入消息】
 群名：${msg.group_name}
 发送人：${msg.sender_name}
 时间：${msg.message_time}
-内容：${msg.content}`;
+内容：${msg.content.slice(0, 3000)}`;
 
-      const res = await fetch('/api/ai/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: prompt }),
-      });
-
-      if (res.ok) {
-        const data = await res.json();
-        const rawReply = data.reply || '';
-        // 尝试解析 JSON
-        const jsonMatch = rawReply.match(/\{[\s\S]*\}/);
-        if (jsonMatch) {
-          const parsed = JSON.parse(jsonMatch[0]);
-          if (parsed.is_todo) {
-            return {
-              id: `et_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-              title: parsed.title || '群通知待办',
-              detail: parsed.detail || msg.content,
-              action_type: parsed.action_type || 'other',
-              deadline: parsed.deadline || null,
-              location: parsed.location || null,
-              priority: parsed.priority || 'medium',
-              category: parsed.category || 'other',
-              confidence: parsed.confidence || 0.95,
-              reason: parsed.reason || 'AI模型结构化识别',
-              source_group_id: msg.group_id,
-              source_group_name: msg.group_name,
-              source_sender: msg.sender_name,
-              source_message_id: msg.id,
-              status: 'active',
-              created_at: msg.message_time,
-            };
-          }
-          return null;
-        }
-      }
-    } catch {
-      // 容错走启发式解析引擎
-    }
-
-    // 3. 本地高精度启发式引擎解析
-    return heuristicExtract(msg);
+    const response = await requestAi(prompt, { operation: 'group_message' });
+    const { value, ai } = resolveAiTool<AIExtractedTodo | null>(response, reply => {
+      const data = parseAiJson(reply);
+      if (!data || typeof data !== 'object') return null;
+      const parsed = data as Partial<AIExtractedTodo> & { is_todo?: boolean };
+      if (parsed.is_todo === false) return { value: null };
+      if (parsed.is_todo !== true || typeof parsed.title !== 'string' || !parsed.title.trim()) return null;
+      return { value: {
+        id: 'et_' + crypto.randomUUID(),
+        title: parsed.title.trim().slice(0, 160),
+        detail: typeof parsed.detail === 'string' ? parsed.detail : msg.content,
+        action_type: parsed.action_type || 'other',
+        deadline: typeof parsed.deadline === 'string' ? parsed.deadline : null,
+        location: typeof parsed.location === 'string' ? parsed.location : null,
+        priority: parsed.priority || 'medium',
+        category: parsed.category || 'other',
+        confidence: typeof parsed.confidence === 'number' ? Math.min(1, Math.max(0, parsed.confidence)) : 0,
+        reason: typeof parsed.reason === 'string' ? parsed.reason : '模型提取',
+        source_group_id: msg.group_id,
+        source_group_name: msg.group_name,
+        source_sender: msg.sender_name,
+        source_message_id: msg.id,
+        status: 'active',
+        created_at: msg.message_time,
+      } };
+    }, () => heuristicExtract(msg));
+    return value ? { ...value, ai } : null;
   },
 
   // 批量分析群消息

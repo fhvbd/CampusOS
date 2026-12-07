@@ -1,3 +1,4 @@
+import type { AiMetadata } from './lib/aiContract';
 export type TabType = 'home' | 'schedule' | 'notice' | 'notices' | 'ai' | 'profile';
 export type TabKey = TabType;
 
@@ -98,6 +99,10 @@ export interface Task {
   deadline: string; // YYYY-MM-DD or YYYY-MM-DD HH:mm
   is_completed: boolean;
   completed?: boolean;
+  completion_revision?: number;
+  completion_reward_xp?: number;
+  completed_at?: string;
+  source_notice_id?: string;
   course_id?: string;
   course_name?: string;
   created_at: string;
@@ -127,6 +132,7 @@ export interface Task {
 }
 
 export interface ChatMessage {
+  ai?: AiMetadata;
   id: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
@@ -190,6 +196,7 @@ export type TodoExtractCategory = 'academic' | 'meeting' | 'activity' | 'payment
 export type TodoExtractStatus = 'active' | 'completed' | 'cancelled' | 'false_positive' | 'imported';
 
 export interface AIExtractedTodo {
+  ai?: AiMetadata;
   id: string;
   title: string; // 15字以内简短标题
   detail: string; // 具体要求和条件描述

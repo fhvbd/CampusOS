@@ -71,36 +71,13 @@ export const TaskFocusHistoryChart: React.FC<TaskFocusHistoryChartProps> = ({
       });
     }
 
-    const trimmedTitle = (taskTitle || task?.title || '').trim();
-
-    if (trimmedTitle.length >= 2 || task?.id) {
-      records.forEach(record => {
-        const matchesId = Boolean(task?.id && record.taskId && record.taskId === task.id);
-        const matchesTitle =
-          trimmedTitle.length >= 2 &&
-          (record.subject === trimmedTitle ||
-            record.completedTasks?.some(
-              ct =>
-                ct === trimmedTitle ||
-                (ct.length >= 4 && trimmedTitle.includes(ct.slice(0, 8))) ||
-                (trimmedTitle.length >= 4 && ct.includes(trimmedTitle.slice(0, 8)))
-            ));
-        const matchesCourseFallback =
-          Boolean(courseName) &&
-          record.subject === courseName &&
-          Boolean(task?.id && task.id.startsWith('t'));
-
-        if (record.taskId ? !matchesId : !matchesTitle && !matchesCourseFallback) {
-          return;
-        }
-
-        // Check if record date falls directly in the last 7 days
-        const directBucket = buckets.find(b => b.dateKey === record.date);
-        if (directBucket) {
-          directBucket.minutes += record.durationMinutes || 0;
-          directBucket.sessions += 1;
-        }
-      });
+    for (const record of records) {
+      if (!task?.id || record.taskId !== task.id) continue;
+      const bucket = buckets.find(item => item.dateKey === record.date);
+      if (bucket) {
+        bucket.minutes += record.durationMinutes;
+        bucket.sessions += 1;
+      }
     }
 
     const sumMinutes = buckets.reduce((acc, b) => acc + b.minutes, 0);
@@ -113,7 +90,7 @@ export const TaskFocusHistoryChart: React.FC<TaskFocusHistoryChartProps> = ({
       totalSessions: sumSessions,
       dailyAverage: avg,
     };
-  }, [task?.id, task?.title, taskTitle, courseName, records]);
+  }, [task?.id, records]);
 
   const handleDownloadPdfReport = async () => {
     if (exportStatus === 'generating') return;

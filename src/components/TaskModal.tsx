@@ -1,4 +1,5 @@
 import { campusDate, addCampusDays, campusWeekday, campusDeadlineDate, normalizeCampusDeadline } from '../lib/campusClock';
+import type { FocusSessionIdentity } from '../services/pomodoroHistory';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { 
   X, 
@@ -48,7 +49,8 @@ import { CampusAPI } from '../services/api';
 import { INITIAL_CUSTOM_CATEGORIES } from '../mockData';
 import { TaskFocusTimerCard } from './TaskFocusTimerCard';
 import { TaskFocusHistoryChart } from './TaskFocusHistoryChart';
-import { generateSubtasksWithGemini, ProposedSubTaskItem } from '../services/subtaskGeneratorAI';
+import { formatAiSource, type AiMetadata } from '../lib/aiContract';
+import { generateSubtasks, ProposedSubTaskItem } from '../services/subtaskGeneratorAI';
 
 interface TaskModalProps {
   task?: Task | null;
@@ -56,7 +58,7 @@ interface TaskModalProps {
   tasks?: Task[];
   isOpen: boolean;
   onClose: () => void;
-  onSave: (task: Task, durationMinutes?: number) => void | Promise<void>;
+  onSave: (task: Task, durationMinutes?: number, session?: FocusSessionIdentity) => void | Promise<void>;
   customCategories?: CustomTaskCategory[];
   onSaveCustomCategory?: (category: CustomTaskCategory) => void;
   onDeleteCustomCategory?: (categoryId: string) => void;
@@ -173,6 +175,7 @@ const TaskModalContent: React.FC<Omit<TaskModalProps, 'isOpen'>> = ({
   const [newSubtaskTitle, setNewSubtaskTitle] = useState<string>('');
   const [focusHistoryRefreshKey, setFocusHistoryRefreshKey] = useState<number>(0);
   const [isGeneratingSubtasks, setIsGeneratingSubtasks] = useState<boolean>(false);
+  const [subtaskSource, setSubtaskSource] = useState<AiMetadata | null>(null);
   const [proposedSubtasks, setProposedSubtasks] = useState<ProposedSubTaskItem[]>([]);
   const closeTimer = useRef<number | undefined>(undefined);
 
@@ -215,13 +218,14 @@ const TaskModalContent: React.FC<Omit<TaskModalProps, 'isOpen'>> = ({
       const linkedCourseName =
         courses.find(c => c.id === formData.course_id)?.course_name ||
         formData.course_name;
-      const proposals = await generateSubtasksWithGemini({
+      const result = await generateSubtasks({
         title: currentTitle,
         description: formData.description || '',
         category: formData.category,
         courseName: linkedCourseName,
       });
-      setProposedSubtasks(proposals);
+      setProposedSubtasks(result.value);
+      setSubtaskSource(result.ai);
     } catch (e) {
       console.error('Failed to generate subtasks:', e);
       showNotice('智能拆解请求超时，请重试');
@@ -504,7 +508,7 @@ const TaskModalContent: React.FC<Omit<TaskModalProps, 'isOpen'>> = ({
   };
 
   // Handle in-modal focus timer completion
-  const handleTimerSessionComplete = async (durationMinutes: number) => {
+  const handleTimerSessionComplete = async (durationMinutes: number, session: FocusSessionIdentity) => {
     const taskTitle = formData.title?.trim() || task?.title || '待办任务';
     
     const updatedSubtasks = subtasks.map(st => ({ ...st, is_completed: true }));
@@ -512,7 +516,7 @@ const TaskModalContent: React.FC<Omit<TaskModalProps, 'isOpen'>> = ({
     const finalTag = detectTaskAutoTag(taskTitle, formData.category);
 
     const completedTask: Task = {
-      id: formData.id || task?.id || `t_${Date.now()}`,
+      id: formData.id || task?.id || `t_${session.id}`,
       title: taskTitle,
       description: formData.description || '',
       category: formData.category || finalTag.category || 'homework',
@@ -536,7 +540,7 @@ const TaskModalContent: React.FC<Omit<TaskModalProps, 'isOpen'>> = ({
         campusDeadlineDate(formData.deadline) === campusDeadlineDate(task?.deadline)
         ? task?.recurrence_month_day : undefined,
       parent_recurring_id: formData.parent_recurring_id,
-      recurrence_streak: (formData.recurrence_streak || 0) + 1,
+      recurrence_streak: formData.recurrence_streak || 0,
       is_weekly_goal: isWeeklyGoal,
       focus_reminder_enabled: focusReminderEnabled,
       tags: isWeeklyGoal 
@@ -544,11 +548,11 @@ const TaskModalContent: React.FC<Omit<TaskModalProps, 'isOpen'>> = ({
         : (formData.tags || []).filter(t => t !== 'weekly-goal'),
     };
 
-    await onSave(completedTask, durationMinutes);
+    await onSave(completedTask, durationMinutes, session);
     setSubtasks(updatedSubtasks);
     setFocusHistoryRefreshKey(prev => prev + 1);
     setFormData(prev => ({ ...prev, id: completedTask.id, is_completed: true }));
-    showNotice(`🎉 专注时长 ${durationMinutes} 分钟已结算，待办与执行步骤已自动完成！`);
+    showNotice(`专注 ${durationMinutes} 分钟已保存到本机，待办与子任务已完成`);
     window.clearTimeout(closeTimer.current);
     closeTimer.current = window.setTimeout(() => {
       onClose();
@@ -1601,7 +1605,7 @@ const TaskModalContent: React.FC<Omit<TaskModalProps, 'isOpen'>> = ({
                 onClick={handleGenerateSubtasks}
                 disabled={isGeneratingSubtasks}
                 className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold text-indigo-700 hover:text-white bg-indigo-50/90 hover:bg-indigo-600 border border-indigo-200/80 shadow-2xs transition-all cursor-pointer whitespace-nowrap shrink-0 active:scale-95 disabled:opacity-60"
-                title="使用 Gemini AI 分析待办标题与说明，自动推荐 3-5 个执行步骤"
+                title="按待办标题与说明推荐 3–5 个执行步骤"
               >
                 {isGeneratingSubtasks ? (
                   <>
@@ -1623,7 +1627,7 @@ const TaskModalContent: React.FC<Omit<TaskModalProps, 'isOpen'>> = ({
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-xs font-black text-indigo-950">
                     <Sparkles className="h-3.5 w-3.5 text-indigo-600" />
-                    <span>Gemini 建议拆解步骤（勾选后一键导入）</span>
+                    <span>建议拆解步骤{ subtaskSource && <small className="ml-2" title={subtaskSource.request_id}>{formatAiSource(subtaskSource)}</small> }</span>
                   </div>
                   <button
                     type="button"

@@ -1,6 +1,7 @@
 import type { AppSettings, Course, CustomTaskCategory, Notice, Task, UserProfile } from '../types';
 import type { FocusAmbienceTheme } from '../lib/focusAmbience';
 import type { PomodoroHistoryRecord } from '../services/pomodoroHistory';
+import type { BackupV2, PrivateBackupData } from '../services/backupService';
 
 export interface CalendarEventOverride {
   id: string;
@@ -9,6 +10,7 @@ export interface CalendarEventOverride {
   originalDate: string;
   newDate: string;
   movedAt: string;
+  occurrence?: true;
 }
 
 export interface RepositoryData {
@@ -28,6 +30,8 @@ export interface RepositoryData {
   focusReminder: boolean;
   legacyFocusAggregate: string;
   backupTime: string;
+  privateBackupData: PrivateBackupData;
+  restoreSnapshot: BackupV2;
   legacyMigration: {
     origin: string;
     completedAt: string;
@@ -44,12 +48,14 @@ export const DOMAIN_STORES = {
   dailyFocusGoal: 'preferences', goalAdjustments: 'preferences', equippedBadge: 'preferences',
   acknowledgedMilestones: 'preferences', focusAmbience: 'preferences', focusReminder: 'preferences',
   legacyFocusAggregate: 'metadata', backupTime: 'metadata', legacyMigration: 'metadata',
+  privateBackupData: 'extended', restoreSnapshot: 'metadata',
 } satisfies Record<keyof RepositoryData, string>;
 
 export type Domain = keyof RepositoryData;
 export type DomainValues = Partial<RepositoryData>;
+export type DomainWrites = { [K in Domain]?: RepositoryData[K] | null };
 export type StoreName = typeof DOMAIN_STORES[Domain];
-export type DomainRecord<K extends Domain> = { key: K; value: RepositoryData[K]; revision: number };
+export type DomainRecord<K extends Domain> = { key: K; value: RepositoryData[K] | null; revision: number };
 export type DatabaseRecords = { [K in Domain]?: DomainRecord<K> };
 
 export const DATABASE_NAME = 'campusos';
@@ -110,7 +116,7 @@ export function domainRecord<K extends Domain>(tx: IDBTransaction, key: K): Prom
   return requestResult(tx.objectStore(DOMAIN_STORES[key]).get(key));
 }
 
-export function putDomain<K extends Domain>(tx: IDBTransaction, key: K, value: RepositoryData[K], revision: number) {
+export function putDomain<K extends Domain>(tx: IDBTransaction, key: K, value: RepositoryData[K] | null, revision: number) {
   return requestResult(tx.objectStore(DOMAIN_STORES[key]).put({ key, value, revision }));
 }
 

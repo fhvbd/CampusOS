@@ -1,5 +1,6 @@
+import { formatAiSource } from '../lib/aiContract';
 import { campusDate } from '../lib/campusClock';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -38,7 +39,7 @@ interface SmartStudyPlanModalProps {
   user: UserProfile;
   settings: AppSettings;
   onNavigateTab?: (tab: TabType) => void;
-  onAddTask?: (task: Task) => void;
+  onAddTask?: (task: Task) => void | Promise<void>;
   showToast?: (message: string) => void;
 }
 
@@ -60,7 +61,13 @@ export const SmartStudyPlanModal: React.FC<SmartStudyPlanModalProps> = ({
   const [copied, setCopied] = useState<boolean>(false);
   const [addedBlockIds, setAddedBlockIds] = useState<Set<string>>(new Set());
 
-  // Generate plan when modal opens
+  const [preview, setPreview] = useState<Task[] | null>(null);
+  const [saveError, setSaveError] = useState('');
+  const saving = useRef(false);
+  const generating = useRef(false);
+  const [isSaving, setIsSaving] = useState(false);
+
+  // 打开弹窗时生成本次计划。
   useEffect(() => {
     if (isOpen) {
       handleGenerate(mode);
@@ -68,6 +75,11 @@ export const SmartStudyPlanModal: React.FC<SmartStudyPlanModalProps> = ({
   }, [isOpen]);
 
   const handleGenerate = async (selectedMode: PlanMode) => {
+    if (generating.current || saving.current) return;
+    generating.current = true;
+    setPreview(null);
+    setAddedBlockIds(new Set());
+    setPlanResult(null);
     setIsLoading(true);
     setMode(selectedMode);
     try {
@@ -80,8 +92,9 @@ export const SmartStudyPlanModal: React.FC<SmartStudyPlanModalProps> = ({
       });
       setPlanResult(result);
     } catch (e) {
-      console.error('Failed to generate smart study plan', e);
+      showToast?.('生成计划失败，请重试。');
     } finally {
+      generating.current = false;
       setIsLoading(false);
     }
   };
@@ -94,42 +107,53 @@ export const SmartStudyPlanModal: React.FC<SmartStudyPlanModalProps> = ({
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleAddBlockToTasks = (block: StudyScheduleBlock) => {
-    if (!onAddTask) return;
-
-    const newTask: Task = {
-      id: `task_plan_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      title: `【自习】${block.title}`,
-      description: `${block.dayLabel} ${block.timeSlot} · 建议投入 ${block.pomodoroCount} 个番茄钟 (${block.pomodoroCount * 25}min)\n${block.description}`,
+  const previewBlocks = (blocks: StudyScheduleBlock[]) => {
+    if (!planResult || !onAddTask) return;
+    const pending = blocks.filter(block => !addedBlockIds.has(block.id));
+    if (!pending.length) return;
+    setSaveError('');
+    setPreview(pending.map(block => ({
+      id: planResult.id + '_' + block.id,
+      title: '【自习】' + block.title,
+      description: block.dayLabel + ' ' + block.timeSlot + ' · ' + block.pomodoroCount + ' 个番茄钟\n' + block.description,
       category: 'homework',
       priority: block.priority,
-      deadline: `${campusDate()} ${block.timeSlot.split(' - ')[1] || '21:00'}`,
+      deadline: block.dateStr + ' ' + block.timeSlot.split(' - ')[1],
       is_completed: false,
       course_name: block.courseName,
       created_at: campusDate(),
       auto_tag_label: '智能规划',
       auto_tag_icon: 'Sparkles',
-    };
-
-    onAddTask(newTask);
-    setAddedBlockIds(prev => new Set([...prev, block.id]));
-    if (showToast) showToast(`已将「${block.title}」加入待办清单 ✨`);
+    })));
   };
 
-  const handleAddAllToTasks = () => {
-    if (!planResult || !onAddTask) return;
-    let count = 0;
-    planResult.scheduleBlocks.forEach((b, idx) => {
-      if (!addedBlockIds.has(b.id)) {
-        setTimeout(() => {
-          handleAddBlockToTasks(b);
-        }, idx * 100);
-        count++;
+  const confirmPreview = async () => {
+    if (!preview || !planResult || !onAddTask || saving.current) return;
+    saving.current = true;
+    setIsSaving(true);
+    setSaveError('');
+    for (const [index, task] of preview.entries()) {
+      try {
+        await onAddTask(task);
+        setAddedBlockIds(prev => new Set([...prev, task.id.slice(planResult.id.length + 1)]));
+      } catch {
+        setPreview(preview.slice(index));
+        setSaveError('部分待办尚未保存，可重试剩余条目。');
+        saving.current = false;
+        setIsSaving(false);
+        return;
       }
-    });
-    if (showToast && count > 0) {
-      showToast(`正在批量同步 ${count} 个建议自习时段到待办清单...`);
     }
+    setPreview(null);
+    saving.current = false;
+    setIsSaving(false);
+    showToast?.('已保存 ' + preview.length + ' 项待办到本机');
+  };
+
+  const closePlan = () => {
+    if (saving.current) return;
+    setPreview(null);
+    onClose();
   };
 
   if (!isOpen) return null;
@@ -144,7 +168,7 @@ export const SmartStudyPlanModal: React.FC<SmartStudyPlanModalProps> = ({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          onClick={onClose}
+          onClick={closePlan}
           className="fixed inset-0 bg-slate-900/60 backdrop-blur-md cursor-pointer"
         />
 
@@ -168,20 +192,20 @@ export const SmartStudyPlanModal: React.FC<SmartStudyPlanModalProps> = ({
               <div>
                 <div className="flex items-center gap-2.5 flex-wrap">
                   <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
-                    Gemini 智能自习与备考规划
+                    智能自习与备考规划
                   </h2>
                   <span className="text-[11px] font-black px-2.5 py-0.5 rounded-full bg-linear-to-r from-indigo-500/15 to-purple-500/15 text-indigo-700 border border-indigo-200">
                     Smart Study Plan
                   </span>
                 </div>
                 <p className="text-xs sm:text-sm text-slate-500 font-medium mt-1">
-                  基于您的 <span className="text-rose-600 font-bold">{highPriorityTasks.length} 项高优任务</span> 与本周课程截止点，由 Gemini 自动编排精力自适应作息表
+                  基于您的 <span className="text-rose-600 font-bold">{highPriorityTasks.length} 项高优任务</span> 与本周课程截止点，生成可预览的自习时段
                 </p>
               </div>
             </div>
 
             <button
-              onClick={onClose}
+              onClick={closePlan}
               className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100/80 transition-all cursor-pointer"
             >
               <X className="h-5 w-5" />
@@ -275,9 +299,9 @@ export const SmartStudyPlanModal: React.FC<SmartStudyPlanModalProps> = ({
                   </div>
                 </div>
                 <div className="space-y-1">
-                  <h3 className="font-black text-slate-800 text-lg">Gemini 正在分析您的待办与课表...</h3>
+                  <h3 className="font-black text-slate-800 text-lg">正在生成学习计划…</h3>
                   <p className="text-xs text-slate-500 max-w-md">
-                    正在核算大作业截止时段、对齐高难度实验代码与空闲作息窗口，生成最优自习时间轴
+                    正在读取本次计划所需的待办与课程信息
                   </p>
                 </div>
               </div>
@@ -293,7 +317,7 @@ export const SmartStudyPlanModal: React.FC<SmartStudyPlanModalProps> = ({
                     <span className="text-xl">💡</span>
                     <div className="space-y-1">
                       <div className="text-xs font-black text-indigo-900 uppercase tracking-wider flex items-center gap-2">
-                        <span>Gemini 规划解读 ({planResult.modeLabel})</span>
+                        <span title={planResult.ai.request_id}>{formatAiSource(planResult.ai)} · {planResult.modeLabel}</span>
                         <span className="text-[10px] font-mono text-slate-400 font-normal">{planResult.generatedAt} 生成</span>
                       </div>
                       <p className="text-xs sm:text-sm text-slate-700 font-medium leading-relaxed">
@@ -313,17 +337,17 @@ export const SmartStudyPlanModal: React.FC<SmartStudyPlanModalProps> = ({
                       </h4>
                       {onAddTask && (
                         <button
-                          onClick={handleAddAllToTasks}
+                          onClick={() => previewBlocks(planResult.scheduleBlocks)}
                           className="text-xs font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-1 cursor-pointer bg-indigo-50 px-3 py-1 rounded-lg border border-indigo-100 hover:bg-indigo-100 transition-colors"
                         >
                           <Plus className="h-3.5 w-3.5" />
-                          一键将全部建议时段同步为待办
+                          预览全部待办
                         </button>
                       )}
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                      {['今日 (周一)', '明日 (周二)', '后天 (周三)'].map((dayName, dayIdx) => {
+                      {[...new Set(planResult.scheduleBlocks.map(block => block.dayLabel))].map(dayName => {
                         const dayBlocks = planResult.scheduleBlocks.filter(b => b.dayLabel === dayName);
 
                         return (
@@ -385,7 +409,7 @@ export const SmartStudyPlanModal: React.FC<SmartStudyPlanModalProps> = ({
 
                                       {onAddTask && (
                                         <button
-                                          onClick={() => handleAddBlockToTasks(block)}
+                                          onClick={() => previewBlocks([block])}
                                           disabled={isAdded}
                                           className={`px-2 py-1 rounded-lg font-bold transition-all cursor-pointer text-[10px] flex items-center gap-1 ${
                                             isAdded
@@ -401,7 +425,7 @@ export const SmartStudyPlanModal: React.FC<SmartStudyPlanModalProps> = ({
                                           ) : (
                                             <>
                                               <Plus className="h-3 w-3" />
-                                              加入待办
+                                              预览待办
                                             </>
                                           )}
                                         </button>
@@ -459,7 +483,7 @@ export const SmartStudyPlanModal: React.FC<SmartStudyPlanModalProps> = ({
                   <div className="space-y-3">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-black text-slate-500 uppercase tracking-wider">
-                        Gemini 完整规划文本
+                        完整规划文本
                       </span>
                       <button
                         onClick={handleCopyMarkdown}
@@ -491,7 +515,7 @@ export const SmartStudyPlanModal: React.FC<SmartStudyPlanModalProps> = ({
                 <div className="p-4 rounded-2xl bg-indigo-50/60 border border-indigo-100 text-xs space-y-2">
                   <div className="font-bold text-indigo-900 flex items-center gap-1.5">
                     <Sparkles className="h-3.5 w-3.5 text-indigo-600" />
-                    Gemini 考前防拖延与精力管理锦囊
+                    考前防拖延与精力管理锦囊
                   </div>
                   <ul className="space-y-1 text-slate-600 pl-4 list-disc text-[11px]">
                     {planResult.aiAdvice.map((tip, idx) => (
@@ -503,7 +527,33 @@ export const SmartStudyPlanModal: React.FC<SmartStudyPlanModalProps> = ({
             )}
           </div>
 
-          {/* Footer Actions */}
+          {preview && (
+            <div className="absolute inset-0 z-30 grid place-items-center bg-slate-900/45 p-4">
+              <section role="dialog" aria-modal="true" aria-label="预览计划待办"
+                className="flex max-h-full w-full max-w-2xl flex-col gap-3 rounded-2xl bg-white p-5 shadow-xl">
+                <h3 className="font-bold">预览计划待办 · {preview.length} 项</h3>
+                <ul className="min-h-0 space-y-3 overflow-y-auto text-sm">
+                  {preview.map(task => (
+                    <li key={task.id} className="rounded-xl border border-slate-200 p-3">
+                      <strong>{task.title}</strong>
+                      <p className="text-xs text-slate-600">截止 {task.deadline} · {task.priority === 'high' ? '高优先级' : '中优先级'}{task.course_name && ' · ' + task.course_name}</p>
+                      <p className="whitespace-pre-wrap text-xs text-slate-700">{task.description}</p>
+                    </li>
+                  ))}
+                </ul>
+                {saveError && <p role="alert" className="text-xs text-rose-700">{saveError}</p>}
+                <div className="flex justify-end gap-3 text-sm">
+                  <button type="button" disabled={isSaving} onClick={() => setPreview(null)}>取消</button>
+                  <button type="button" disabled={isSaving} onClick={() => void confirmPreview()}
+                    className="rounded-lg bg-indigo-700 px-4 py-2 font-bold text-white disabled:opacity-50">
+                    {isSaving ? '正在保存…' : '确认加入待办'}
+                  </button>
+                </div>
+              </section>
+            </div>
+          )}
+
+          {/* 弹窗底部操作 */}
           <div className="p-5 sm:p-6 border-t border-slate-100 bg-white/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs relative z-10">
             <div className="text-slate-500 font-medium text-[11px] flex items-center gap-1.5">
               <span className="h-2 w-2 rounded-full bg-emerald-500 inline-block" />
@@ -524,7 +574,7 @@ export const SmartStudyPlanModal: React.FC<SmartStudyPlanModalProps> = ({
                 </button>
               )}
               <button
-                onClick={onClose}
+                onClick={closePlan}
                 className="px-5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold transition-all cursor-pointer shadow-xs active:scale-95"
               >
                 完成预览

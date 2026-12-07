@@ -1,5 +1,5 @@
 import { TaskCategory } from '../types';
-import { CampusAPI } from './api';
+import { parseAiJson, requestAi, resolveAiTool } from './aiClient';
 
 export interface ProposedSubTaskItem {
   id: string;
@@ -15,12 +15,12 @@ export interface GenerateSubtasksParams {
   courseName?: string;
 }
 
-export async function generateSubtasksWithGemini(
+export async function generateSubtasks(
   params: GenerateSubtasksParams
-): Promise<ProposedSubTaskItem[]> {
-  const cleanTitle = params.title.trim();
-  const cleanDesc = (params.description || '').trim();
-  const courseCtx = params.courseName ? `关联课程：${params.courseName}` : '';
+) {
+  const cleanTitle = params.title.trim().slice(0, 160);
+  const cleanDesc = (params.description || '').trim().slice(0, 1500);
+  const courseCtx = params.courseName ? `关联课程：${params.courseName.slice(0, 120)}` : '';
 
   const prompt = `请作为大学学业规划与项目拆解助手，针对以下待办任务标题和补充说明，将其拆解为 4 个逻辑递进、可直接执行的子任务步骤（Subtasks）。
 
@@ -37,80 +37,26 @@ ${cleanDesc ? `补充说明：${cleanDesc}\n` : ''}${courseCtx ? `${courseCtx}\n
   {"title": "检查边界条件、格式规范并整理最终提交文件", "estimatedMinutes": 15}
 ]`;
 
-  try {
-    const res = await CampusAPI.sendAIChat(prompt, {
-      type: 'subtask_breakdown',
-      taskTitle: cleanTitle,
-      taskDescription: cleanDesc,
-      courseName: params.courseName,
-    });
-
-    if (res && res.reply) {
-      const parsed = parseGeminiSubtasksReply(res.reply);
-      if (parsed.length >= 3) {
-        return parsed.slice(0, 5);
-      }
-    }
-  } catch (err) {
-    console.warn('[SubtaskGeneratorAI] Gemini proxy fallback triggered:', err);
-  }
-
-  return buildDomainAwareSubtasks(cleanTitle, cleanDesc, params.category, params.courseName);
+  const response = await requestAi(prompt, { operation: 'subtask_breakdown' });
+  return resolveAiTool(response, parseSubtasks, () =>
+    buildDomainAwareSubtasks(cleanTitle, cleanDesc, params.category, params.courseName));
 }
 
-function parseGeminiSubtasksReply(replyText: string): ProposedSubTaskItem[] {
-  // 1. Try extracting JSON array block
-  const jsonMatch = replyText.match(/\[\s*\{[\s\S]*?\}\s*\]/);
-  if (jsonMatch) {
-    try {
-      const arr = JSON.parse(jsonMatch[0]);
-      if (Array.isArray(arr)) {
-        const items: ProposedSubTaskItem[] = arr
-          .filter(item => item && typeof item.title === 'string' && item.title.trim().length > 0)
-          .slice(0, 5)
-          .map((item, idx) => ({
-            id: `prop_ai_${Date.now()}_${idx}`,
-            title: String(item.title).trim().replace(/^\d+[\.\、\s]*/, ''),
-            estimatedMinutes: Number(item.estimatedMinutes) > 0 ? Math.min(90, Math.max(10, Math.round(Number(item.estimatedMinutes)))) : 25,
-            selected: true,
-          }));
-        if (items.length >= 3) {
-          return items;
-        }
-      }
-    } catch {
-      // Fall through to line parser
-    }
-  }
-
-  // 2. Fallback: only parse structured bullet lines if it wasn't the generic canned server fallback
-  if (replyText.includes('CampusOS 智能校园解答')) {
-    return [];
-  }
-
-  const lines = replyText
-    .split('\n')
-    .map(l => l.trim())
-    .filter(l => /^(\d+[\.\、]|[-*•])\s+/.test(l));
-
-  if (lines.length >= 3) {
-    return lines.slice(0, 5).map((line, idx) => {
-      const cleaned = line
-        .replace(/^(\d+[\.\、]|[-*•])\s+/, '')
-        .replace(/\*\*([^*]+)\*\*/g, '$1')
-        .trim();
-      const minMatch = cleaned.match(/(\d+)\s*(分钟|min|m)/i);
-      const mins = minMatch ? Math.min(90, Math.max(10, parseInt(minMatch[1], 10))) : 25;
-      return {
-        id: `prop_line_${Date.now()}_${idx}`,
-        title: cleaned.slice(0, 42),
-        estimatedMinutes: mins,
-        selected: true,
-      };
+function parseSubtasks(reply: string) {
+  const data = parseAiJson(reply);
+  if (!Array.isArray(data) || data.length < 3 || data.length > 5) return null;
+  const items: ProposedSubTaskItem[] = [];
+  for (const [index, item] of data.entries()) {
+    if (!item || typeof item.title !== 'string' || !item.title.trim() ||
+        !Number.isInteger(item.estimatedMinutes) || item.estimatedMinutes < 1) return null;
+    items.push({
+      id: 'prop_ai_' + Date.now() + '_' + index,
+      title: item.title.trim().slice(0, 80),
+      estimatedMinutes: Math.min(90, Math.max(10, item.estimatedMinutes)),
+      selected: true,
     });
   }
-
-  return [];
+  return { value: items };
 }
 
 function buildDomainAwareSubtasks(

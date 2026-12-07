@@ -1,3 +1,4 @@
+import { formatAiSource } from '../lib/aiContract';
 import React, { useState, useEffect } from 'react';
 import { 
   X, 
@@ -396,6 +397,7 @@ export const GroupMessageTodoModal: React.FC<GroupMessageTodoModalProps> = ({
                           {/* AI reasoning tooltip box */}
                           <div className="p-2 rounded-xl bg-slate-50 text-[10px] text-slate-500 border border-slate-200/50">
                             💡 <strong>识别依据</strong>：{todo.reason}
+                            <span className="ml-2" title={todo.ai?.request_id}>{todo.ai ? formatAiSource(todo.ai) : '本机识别记录'}</span>
                           </div>
                         </div>
 
@@ -562,7 +564,7 @@ export const GroupMessageTodoModal: React.FC<GroupMessageTodoModalProps> = ({
               <div className="space-y-3">
                 <div className="text-xs font-black text-slate-700 uppercase flex items-center justify-between">
                   <span>已绑定的群聊来源平台 ({chatGroups.length})</span>
-                  <span className="text-[10px] text-slate-400">本地私密存储 · 数据不离设备</span>
+                  <span className="text-[10px] text-slate-400">本机存储 · 模型提取会请求 AI 网关</span>
                 </div>
 
                 <div className="space-y-2">

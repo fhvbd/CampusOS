@@ -1,4 +1,4 @@
-import { campusTime } from '../lib/campusClock';
+import { campusDate, campusTime } from '../lib/campusClock';
 import { showDeferredFeatures } from '../lib/featureVisibility';
 import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
@@ -28,7 +28,9 @@ import {
 } from 'lucide-react';
 import { ChatMessage, AIStudyTool, Course, Task } from '../types';
 import { AI_STUDY_TOOLS } from '../mockData';
-import { CampusAPI } from '../services/api';
+import { getAiContext, requestAi } from '../services/aiClient';
+import { AI_INPUT_MAX, formatAiSource } from '../lib/aiContract';
+import { ChatAttachment, type TextAttachment } from './ChatAttachment';
 import { PomodoroTimer } from './PomodoroTimer';
 import { FocusMusicPlayer } from './FocusMusicPlayer';
 import { SessionSummaryData } from '../services/sessionSummaryAI';
@@ -36,7 +38,7 @@ import { SessionSummaryData } from '../services/sessionSummaryAI';
 interface AIAssistantTabProps {
   courses: Course[];
   tasks?: Task[];
-  onAddTaskFromAI: (title: string, deadline?: string) => void;
+  onAddTaskFromAI: (title: string, deadline?: string) => Promise<void>;
 }
 
 export const AIAssistantTab: React.FC<AIAssistantTabProps> = ({
@@ -48,26 +50,24 @@ export const AIAssistantTab: React.FC<AIAssistantTabProps> = ({
     {
       id: 'm1',
       role: 'assistant',
-      content: `### 🎓 你好！我是 CampusOS 智能校园学习助理
-
-我已经接入您的校园课表与教务系统。今天我可以为您提供：
-- 📑 **课件/教材速读**：提炼高等数学、数据结构等核心定理与高频考点
-- 📝 **笔记重构**：将随堂记录一键转化为标准康奈尔笔记或复习卡片
-- 📅 **智能学习规划**：分析空闲时间，制定 GPA 3.8+ 冲刺计划
-- 🏆 **奖学金/竞赛答疑**：解读国家奖学金综测细则、挑战杯申报流程
-
-您可以点击下方的【快捷功能卡片】，或直接在对话框中向我提问！`,
+      content: '可使用当前档案与课表提问、整理笔记或制定学习计划。TXT 和 Markdown 正文可先在本机提取和预览。',
       timestamp: '刚刚',
       suggested_actions: [
         '为我提炼高等数学考试核心考点',
         '根据我的课表制定本周学习计划',
         '国家奖学金申请需要准备哪些材料？',
-        '帮我写一段计算机专业大一学习总结',
+        '帮我整理本学期的学习总结',
       ],
     },
   ]);
 
   const [inputPrompt, setInputPrompt] = useState('');
+  const [attachment, setAttachment] = useState<TextAttachment | null>(null);
+  const [draft, setDraft] = useState<{ title: string; deadline?: string } | null>(null);
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [draftError, setDraftError] = useState('');
+  const [inputError, setInputError] = useState('');
+  const sending = useRef(false);
   const [isLoading, setIsLoading] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -82,47 +82,59 @@ export const AIAssistantTab: React.FC<AIAssistantTabProps> = ({
 
   const handleSendMessage = async (textToSend?: string) => {
     const query = (textToSend || inputPrompt).trim();
-    if (!query || isLoading) return;
-
-    const userMsg: ChatMessage = {
-      id: `u_${Date.now()}`,
-      role: 'user',
-      content: query,
-      timestamp: campusTime(),
-    };
-
-    setMessages(prev => [...prev, userMsg]);
-    setInputPrompt('');
+    if (!query || sending.current) return;
+    const included = textToSend === undefined && attachment?.stage === 'included' ? attachment : null;
+    const context = getAiContext();
+    const totalLength = query.length + (included?.text.length ?? 0) + context.major.length +
+      context.courses.reduce((sum, course) => sum + course.length, 0);
+    if (totalLength > AI_INPUT_MAX) {
+      setInputError('本次消息、附件及课程上下文合计超过 ' + AI_INPUT_MAX + ' 字符，请缩短消息或取消附件。');
+      return;
+    }
+    setInputError('');
+    sending.current = true;
     setIsLoading(true);
 
+    const userMsg: ChatMessage = {
+      id: 'u_' + crypto.randomUUID(), role: 'user', content: query, timestamp: campusTime(),
+    };
+    setMessages(prev => [...prev, userMsg]);
+    if (textToSend === undefined) setInputPrompt('');
+
     try {
-      // Build relevant campus context to pass to Gemini API
-      const context = {
-        courses: courses.map(c => ({ name: c.course_name, teacher: c.teacher, credits: c.credits })),
-      };
-
-      const res = await CampusAPI.sendAIChat(query, context);
-
+      const response = await requestAi(query, { context, attachment: included?.text });
+      if (included && response.attachment_received === true) {
+        setAttachment({ ...included, stage: 'sent', requestId: response.request_id });
+      } else if (included) {
+        setInputError('本次未收到服务端的附件回执。正文仍在本机，可重试或取消。');
+      }
       const assistantMsg: ChatMessage = {
-        id: `a_${Date.now()}`,
-        role: 'assistant',
-        content: res.reply,
-        timestamp: campusTime(),
-        suggested_actions: res.suggested_actions,
+        id: 'a_' + response.request_id, role: 'assistant', content: response.reply,
+        timestamp: campusTime(), suggested_actions: response.suggested_actions, ai: response,
       };
-
       setMessages(prev => [...prev, assistantMsg]);
-    } catch (e) {
-      console.error(e);
-      const errMsg: ChatMessage = {
-        id: `err_${Date.now()}`,
-        role: 'assistant',
-        content: '抱歉，当前 AI 响应遇到一点波动，请稍后再试或检查网络设置。',
-        timestamp: campusTime(),
-      };
-      setMessages(prev => [...prev, errMsg]);
     } finally {
+      sending.current = false;
       setIsLoading(false);
+    }
+  };
+
+  const previewTask = (title: string, deadline?: string) => {
+    setDraftError('');
+    setDraft({ title, deadline });
+  };
+
+  const confirmDraft = async () => {
+    if (!draft?.title.trim() || savingDraft) return;
+    setSavingDraft(true);
+    setDraftError('');
+    try {
+      await onAddTaskFromAI(draft.title.trim(), draft.deadline);
+      setDraft(null);
+    } catch {
+      setDraftError('写入待办失败，请重试。');
+    } finally {
+      setSavingDraft(false);
     }
   };
 
@@ -160,18 +172,16 @@ export const AIAssistantTab: React.FC<AIAssistantTabProps> = ({
             <div>
               <h2 className="font-black text-xl sm:text-2xl text-slate-900 flex items-center gap-3">
                 <span>AI 智能学习与校园助手</span>
-                <span className="text-[10px] font-black px-3 py-1 rounded-full bg-purple-500/15 text-purple-700 border border-purple-500/25 backdrop-blur-xs">
-                  Gemini Flash 驱动
-                </span>
               </h2>
               <p className="text-xs sm:text-sm text-slate-500 mt-1.5 font-medium">
-                支持全学科教材课件解析、康奈尔笔记重构、期末高频考点生成与智能学业规划。
+                根据课程提问、整理文本笔记或拟订学习计划。
               </p>
             </div>
           </div>
 
           <button
             onClick={clearChat}
+            disabled={isLoading}
             className="flex items-center gap-2 px-4 py-2.5 rounded-2xl text-slate-500 hover:text-rose-600 hover:bg-rose-500/10 text-xs font-bold transition-all cursor-pointer self-start sm:self-auto glass-pill border border-white/80 active:scale-95 shadow-2xs"
           >
             <Trash2 className="h-4 w-4" />
@@ -217,7 +227,7 @@ export const AIAssistantTab: React.FC<AIAssistantTabProps> = ({
       <PomodoroTimer 
         courses={courses}
         tasks={tasks}
-        onAddTaskFromAI={onAddTaskFromAI}
+        onAddTaskFromAI={previewTask}
         onAskAI={handleSendMessage}
         onSessionComplete={(summary) => {
           // Send rich Session Summary recap & follow-up study topics to conversation
@@ -241,12 +251,13 @@ ${summary.aiEncouragement}
 ${recapLine}
 
 ---
-### 💡 AI 智能推荐后续进阶学习主题 (Follow-up Study Topics)：
+### 💡 后续学习主题：
 ${topicsSection}
 
 ---
 > 💬 **即刻行动**：点击下方快捷提问胶囊，我将为您即时深度剖析上述进阶考点、推导过程，或为您生成专项自测真题！`,
             timestamp: summary.completedAt,
+            ai: summary.ai,
             suggested_actions: summary.followUpTopics.map(t => t.actionQuery),
           };
 
@@ -318,6 +329,7 @@ ${topicsSection}
                     {/* Actions & Timestamp below message */}
                     <div className={`flex items-center gap-2.5 text-[10px] text-slate-400 px-1 font-medium ${isUser ? 'justify-end' : 'justify-start'}`}>
                       <span className="font-mono">{msg.timestamp}</span>
+                      {msg.ai && <span title={msg.ai.request_id}>{formatAiSource(msg.ai)}</span>}
 
                       {!isUser && (
                         <>
@@ -335,7 +347,7 @@ ${topicsSection}
                           </button>
 
                           <button
-                            onClick={() => onAddTaskFromAI(msg.content.slice(0, 40) + '...')}
+                            onClick={() => previewTask(msg.content.split('\n').find(line => line.trim())?.replace(/^#+\s*/, '').slice(0, 100) || '学习计划')}
                             className="hover:text-indigo-600 flex items-center gap-1 cursor-pointer ml-2.5 px-2.5 py-0.5 rounded-md hover:bg-indigo-50/60 transition-colors"
                             title="把要点加入待办任务"
                           >
@@ -388,7 +400,7 @@ ${topicsSection}
               </div>
               <div className="glass-panel px-5 py-3.5 rounded-2xl flex items-center gap-3 font-bold text-slate-700 shadow-xs">
                 <RefreshCw className="h-4 w-4 animate-spin text-purple-600" />
-                <span>AI 助手正在深度思考与提炼中...</span>
+                <span>正在请求 AI 服务…</span>
               </div>
             </motion.div>
           )}
@@ -398,6 +410,8 @@ ${topicsSection}
 
         {/* Bottom Input Area */}
         <div className="p-4 sm:p-5 bg-white/40 backdrop-blur-xl border-t border-white/60">
+          <ChatAttachment attachment={attachment} onChange={setAttachment} sending={isLoading} />
+          {inputError && <p role="alert" className="mb-2 text-xs text-rose-700">{inputError}</p>}
           <form
             onSubmit={e => {
               e.preventDefault();
@@ -408,6 +422,7 @@ ${topicsSection}
             <input
               id="ai-chat-input"
               type="text"
+              maxLength={AI_INPUT_MAX}
               value={inputPrompt}
               onChange={e => setInputPrompt(e.target.value)}
               placeholder="输入课程问题、课件内容、笔记、或请求 AI 制定学习规划..."
@@ -427,6 +442,28 @@ ${topicsSection}
 
       </div>
 
+      {draft && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/45 p-4">
+          <section role="dialog" aria-modal="true" aria-label="预览待办" className="w-full max-w-md space-y-4 rounded-2xl bg-white p-5 shadow-xl">
+            <h3 className="font-bold text-slate-900">预览待办</h3>
+            <label className="block text-sm">
+              待办标题
+              <input autoFocus className="mt-1 block w-full rounded-lg border border-slate-300 p-2"
+                value={draft.title} maxLength={160} disabled={savingDraft}
+                onChange={event => setDraft({ ...draft, title: event.target.value })} />
+            </label>
+            <p className="text-sm text-slate-700">截止时间 {draft.deadline || campusDate()}</p>
+            {draftError && <p role="alert" className="text-xs text-rose-700">{draftError}</p>}
+            <div className="flex justify-end gap-3 text-sm">
+              <button type="button" disabled={savingDraft} onClick={() => setDraft(null)}>取消</button>
+              <button type="button" disabled={savingDraft || !draft.title.trim()} onClick={() => void confirmDraft()}
+                className="rounded-lg bg-indigo-700 px-4 py-2 font-bold text-white disabled:opacity-50">
+                {savingDraft ? '正在保存…' : '确认加入待办'}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 };

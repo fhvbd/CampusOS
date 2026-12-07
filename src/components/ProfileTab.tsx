@@ -1,7 +1,7 @@
 import { useFocusHistory } from '../storage/useRepositoryValue';
 import { recordBackupDownloadRequest } from '../lib/localStorageStatus';
 import { showDeferredFeatures } from '../lib/featureVisibility';
-import { utcDate, campusDate } from '../lib/campusClock';
+import { campusDate } from '../lib/campusClock';
 import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { 
   User, 
@@ -75,7 +75,7 @@ interface ProfileTabProps {
   onUpdateUser: (updated: Partial<UserProfile>, original?: Partial<UserProfile>) => void | Promise<void>;
   onUpdateSettings: (updated: Partial<AppSettings>) => void | Promise<void>;
   onResetData: () => void;
-  onImportData?: (backupData: any) => Promise<any>;
+  onOpenBackup?: (mode: 'export' | 'import') => void;
   onOpenPwaModal?: () => void;
   onNavigateTab?: (tab: TabType) => void;
 }
@@ -361,7 +361,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
   onUpdateUser,
   onUpdateSettings,
   onResetData,
-  onImportData,
+  onOpenBackup,
   onOpenPwaModal,
   onNavigateTab,
 }) => {
@@ -371,11 +371,8 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
   const profileBeforeEdit = useRef<Partial<UserProfile>>({});
   const [showRechargeModal, setShowRechargeModal] = useState(false);
   const [rechargeAmount, setRechargeAmount] = useState('50');
-  const [backupSuccessInfo, setBackupSuccessInfo] = useState<string | null>(null);
-  const [importStatus, setImportStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [themeSwitchFeedback, setThemeSwitchFeedback] = useState<string | null>(null);
   const [openMaterialTooltip, setOpenMaterialTooltip] = useState<PrimaryGlassPresetKey | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const currentAccent = getAccentTheme(settings.accent_color);
   const activeGlassKey = normalizeGlassPresetKey(settings.glass_preset);
@@ -486,82 +483,6 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
     }
   };
 
-  const handleExportData = () => {
-    const backup = {
-      version: '1.0.0',
-      exported_at: new Date().toISOString(),
-      user,
-      settings,
-      courses,
-      tasks,
-      notices,
-      stats: {
-        total_courses: courses.length,
-        total_tasks: tasks.length,
-        total_notices: notices.length,
-      }
-    };
-    const jsonString = JSON.stringify(backup, null, 2);
-    const blob = new Blob([jsonString], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const fileName = `CampusOS_Backup_${user.student_id}_${utcDate(new Date())}.json`;
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName;
-    a.click();
-    URL.revokeObjectURL(url);
-    recordBackupDownloadRequest(backup.exported_at);
-
-    setBackupSuccessInfo(`已成功导出 ${courses.length} 门课程、${tasks.length} 项待办、${notices.length} 条通知到 ${fileName}`);
-    setTimeout(() => {
-      setBackupSuccessInfo(null);
-    }, 5000);
-  };
-
-  const handleImportFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    try {
-      const text = await file.text();
-      let parsed: any;
-      try {
-        parsed = JSON.parse(text);
-      } catch (jsonErr) {
-        throw new Error('选取的不是合法的 JSON 格式文件');
-      }
-
-      if (typeof parsed !== 'object' || parsed === null) {
-        throw new Error('JSON 根节点必须为配置对象');
-      }
-
-      if (onImportData) {
-        const result = await onImportData(parsed);
-        const stats = result?.stats;
-        let details = '';
-        if (stats) {
-          details = `（课程+${stats.addedCourses}更新${stats.updatedCourses}，待办+${stats.addedTasks}更新${stats.updatedTasks}，通知+${stats.addedNotices}）`;
-        }
-        setImportStatus({
-          type: 'success',
-          message: `🎉 已成功导入并合并备份文件 [${file.name}] ${details}`,
-        });
-      }
-    } catch (err: any) {
-      console.error('[CampusOS] Import failed:', err);
-      setImportStatus({
-        type: 'error',
-        message: `导入失败：${err.message || '文件解析错误，请确保使用 CampusOS 导出的 JSON 备份文件。'}`,
-      });
-    } finally {
-      if (fileInputRef.current) {
-        fileInputRef.current.value = '';
-      }
-      setTimeout(() => {
-        setImportStatus(null);
-      }, 6000);
-    }
-  };
 
   return (
     <div className="space-y-6 sm:space-y-8 pb-16">
@@ -1475,24 +1396,16 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
                 <div>
                   <div className="font-bold text-slate-800">数据管理与本地备份 / 恢复 (JSON)</div>
                   <div className="text-slate-500 text-[11px] sm:text-xs font-medium mt-0.5">
-                    一键导出或解析合并外部 JSON 备份文件（涵盖课表、待办、通知与个性化设置）
+                    导出完整备份，或预览导入与恢复的影响
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {/* Hidden File Input for Import */}
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept=".json,application/json"
-                    onChange={handleImportFileChange}
-                    className="hidden"
-                  />
 
                   {/* Export Button */}
                   <button
                     id="profile-backup-data-btn"
                     type="button"
-                    onClick={handleExportData}
+                    onClick={() => onOpenBackup?.('export')}
                     className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-linear-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs font-black cursor-pointer transition-all shadow-md shadow-blue-500/25 border border-white/30 active:scale-95 whitespace-nowrap"
                   >
                     <Download className="h-3.5 w-3.5" />
@@ -1503,11 +1416,11 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
                   <button
                     id="profile-import-data-btn"
                     type="button"
-                    onClick={() => fileInputRef.current?.click()}
+                    onClick={() => onOpenBackup?.('import')}
                     className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/80 hover:bg-white text-slate-800 text-xs font-black cursor-pointer transition-all shadow-sm border border-slate-200/80 active:scale-95 whitespace-nowrap"
                   >
                     <Upload className="h-3.5 w-3.5 text-indigo-600" />
-                    <span>导入合并</span>
+                    <span>导入备份</span>
                   </button>
 
                   {/* Reset Demo Button */}
@@ -1526,31 +1439,6 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
                 </div>
               </div>
 
-              {/* Export Success Feedback Toast */}
-              {backupSuccessInfo && (
-                <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-800 text-xs font-medium flex items-center gap-2.5 backdrop-blur-xs">
-                  <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-                  <span>{backupSuccessInfo}</span>
-                </div>
-              )}
-
-              {/* Import Status Feedback Toast */}
-              {importStatus && (
-                <div
-                  className={`p-3.5 rounded-2xl border text-xs font-medium flex items-center gap-2.5 backdrop-blur-xs ${
-                    importStatus.type === 'success'
-                      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-800'
-                      : 'bg-rose-500/10 border-rose-500/30 text-rose-800'
-                  }`}
-                >
-                  {importStatus.type === 'success' ? (
-                    <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-                  ) : (
-                    <AlertCircle className="h-4 w-4 text-rose-600 shrink-0" />
-                  )}
-                  <span>{importStatus.message}</span>
-                </div>
-              )}
             </div>
           </div>
         </div>

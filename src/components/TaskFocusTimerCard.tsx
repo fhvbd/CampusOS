@@ -1,4 +1,5 @@
 import { repository } from '../storage/repository';
+import type { FocusSessionIdentity } from '../services/pomodoroHistory';
 import React, { useState, useEffect, useRef } from 'react';
 import { 
   Play, 
@@ -23,8 +24,9 @@ import {
 } from 'lucide-react';
 import { Task, TaskCategory, TaskPriority } from '../types';
 import { GlobalSoundscapeEngine, SoundscapeOption } from '../lib/soundscapes';
+import { formatAiSource } from '../lib/aiContract';
 import {
-  generateBreakSuggestionWithGemini,
+  generateBreakSuggestion,
   BreakSuggestionItem,
 } from '../services/breakSuggestionAI';
 
@@ -36,7 +38,7 @@ interface TaskFocusTimerCardProps {
   taskPriority?: TaskPriority;
   courseName?: string;
   subtasksCount?: number;
-  onCompleteSession: (durationMinutes: number) => void | Promise<void>;
+  onCompleteSession: (durationMinutes: number, session: FocusSessionIdentity) => void | Promise<void>;
   onExpandToFullScreen?: () => void;
   focusReminderEnabled?: boolean;
   onToggleFocusReminder?: (enabled: boolean) => void;
@@ -124,7 +126,7 @@ export const TaskFocusTimerCard: React.FC<TaskFocusTimerCardProps> = ({
   const [breakSecondsRemaining, setBreakSecondsRemaining] = useState<number>(BREAK_DURATION_SECONDS);
   const [breakFinishedNotice, setBreakFinishedNotice] = useState<boolean>(false);
 
-  // Proactive Break Suggestion (Gemini AI task complexity analysis)
+  // Proactive Break Suggestion (AI task complexity analysis)
   const [breakSuggestion, setBreakSuggestion] = useState<BreakSuggestionItem | null>(null);
   const [isLoadingBreakSuggestion, setIsLoadingBreakSuggestion] = useState<boolean>(false);
   const [seenSuggestionIds, setSeenSuggestionIds] = useState<string[]>([]);
@@ -238,12 +240,15 @@ export const TaskFocusTimerCard: React.FC<TaskFocusTimerCardProps> = ({
   }, []);
 
   const [pendingMinutes, setPendingMinutes] = useState<number | null>(null);
+  const pendingIdentity = useRef<FocusSessionIdentity | null>(null);
   const savingSession = useRef(false);
   const saveCompletedSession = React.useCallback(async (minutes: number) => {
     if (savingSession.current) return;
     savingSession.current = true;
     try {
-      await onCompleteSession(minutes);
+      pendingIdentity.current ??= { id: `hist_manual_${crypto.randomUUID()}`, endedAt: new Date() };
+      await onCompleteSession(minutes, pendingIdentity.current);
+      pendingIdentity.current = null;
       setPendingMinutes(null);
     } catch {
       setPendingMinutes(minutes);
@@ -332,12 +337,12 @@ export const TaskFocusTimerCard: React.FC<TaskFocusTimerCardProps> = ({
     if (!next) setIsBreakAlertOpen(false);
   };
 
-  // Fetch or refresh Gemini Proactive Break Suggestion based on current task complexity
+  // Fetch or refresh Proactive Break Suggestion based on current task complexity
   const handleFetchBreakSuggestion = async (isRefresh = false) => {
     setIsLoadingBreakSuggestion(true);
     try {
       const nextExclude = isRefresh ? seenSuggestionIds : [];
-      const suggestion = await generateBreakSuggestionWithGemini({
+      const suggestion = await generateBreakSuggestion({
         title: taskTitle || task?.title || '当前学习任务',
         description: taskDescription ?? task?.description,
         category: taskCategory ?? task?.category,
@@ -613,7 +618,7 @@ export const TaskFocusTimerCard: React.FC<TaskFocusTimerCardProps> = ({
                   </span>
                 </div>
                 <p className="text-[11px] text-amber-800/90 dark:text-amber-200/90 mt-0.5 leading-relaxed">
-                  已为您自动暂停当前计时。根据当前待办的认知与视觉复杂度，Gemini 为您定制了专属 5 分钟恢复建议：
+                  已为您自动暂停当前计时。可查看当前待办的 5 分钟休息建议。
                 </p>
               </div>
             </div>
@@ -627,14 +632,14 @@ export const TaskFocusTimerCard: React.FC<TaskFocusTimerCardProps> = ({
             </button>
           </div>
 
-          {/* Gemini Proactive Break Suggestion Box */}
+          {/* Proactive Break Suggestion Box */}
           <div className="p-3 rounded-xl bg-white/90 dark:bg-slate-900/90 border border-amber-200/90 dark:border-amber-800/80 space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-[11px] font-bold text-indigo-700 dark:text-indigo-300">
                 <Sparkles className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
                 <span>
                   {isLoadingBreakSuggestion
-                    ? 'Gemini 正在分析任务复杂度...'
+                    ? '正在生成休息建议…'
                     : breakSuggestion?.complexityTag || '高专注负荷 · 智能恢复建议'}
                 </span>
               </div>
@@ -644,7 +649,7 @@ export const TaskFocusTimerCard: React.FC<TaskFocusTimerCardProps> = ({
                 onClick={() => handleFetchBreakSuggestion(true)}
                 disabled={isLoadingBreakSuggestion}
                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold text-indigo-600 hover:text-indigo-800 dark:text-indigo-400 hover:bg-indigo-50/80 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
-                title="让 Gemini 重新推荐一项 5 分钟休息活动"
+                title="重新推荐一项 5 分钟休息活动"
               >
                 <RefreshCw className={`h-3 w-3 ${isLoadingBreakSuggestion ? 'animate-spin' : ''}`} />
                 <span>换个建议</span>
@@ -668,6 +673,7 @@ export const TaskFocusTimerCard: React.FC<TaskFocusTimerCardProps> = ({
                 <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
                   {breakSuggestion.reason}
                 </p>
+                {breakSuggestion.ai && <p className="text-[11px]" title={breakSuggestion.ai.request_id}>{formatAiSource(breakSuggestion.ai)}</p>}
               </div>
             ) : null}
           </div>
@@ -729,13 +735,13 @@ export const TaskFocusTimerCard: React.FC<TaskFocusTimerCardProps> = ({
             </button>
           </div>
 
-          {/* Carry over Gemini Proactive Break Suggestion into active 5-minute break countdown */}
+          {/* Carry over Proactive Break Suggestion into active 5-minute break countdown */}
           {breakSuggestion && (
             <div className="p-2.5 rounded-xl bg-white/90 dark:bg-slate-900/85 border border-emerald-200/90 dark:border-emerald-800/80 space-y-1">
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
                   <Sparkles className="h-3 w-3 text-emerald-600 shrink-0" />
-                  <span>{breakSuggestion.complexityTag}</span>
+                  <span>{breakSuggestion.complexityTag}{breakSuggestion.ai && <span className="block" title={breakSuggestion.ai.request_id}>{formatAiSource(breakSuggestion.ai)}</span>}</span>
                 </span>
                 <button
                   type="button"

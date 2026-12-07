@@ -1,7 +1,9 @@
 import { TaskCategory, TaskPriority } from '../types';
-import { CampusAPI } from './api';
+import { parseAiJson, requestAi, resolveAiTool } from './aiClient';
+import type { AiMetadata } from '../lib/aiContract';
 
 export interface BreakSuggestionItem {
+  ai?: AiMetadata;
   id: string;
   activityTitle: string;
   englishCue: string;
@@ -19,12 +21,12 @@ export interface GenerateBreakSuggestionParams {
   excludeIds?: string[];
 }
 
-export async function generateBreakSuggestionWithGemini(
+export async function generateBreakSuggestion(
   params: GenerateBreakSuggestionParams
 ): Promise<BreakSuggestionItem> {
-  const cleanTitle = (params.title || '当前学习任务').trim();
-  const cleanDesc = (params.description || '').trim();
-  const courseCtx = params.courseName ? `关联课程：${params.courseName}` : '';
+  const cleanTitle = (params.title || '当前学习任务').trim().slice(0, 160);
+  const cleanDesc = (params.description || '').trim().slice(0, 1500);
+  const courseCtx = params.courseName ? `关联课程：${params.courseName.slice(0, 120)}` : '';
   const priorityLabel =
     params.priority === 'high' ? '高优先级/紧急' : params.priority === 'low' ? '常规低负荷' : '中等负荷';
   const subtaskInfo =
@@ -33,7 +35,7 @@ export async function generateBreakSuggestionWithGemini(
       : '单步执行任务';
   const excludedHint =
     params.excludeIds && params.excludeIds.length > 0
-      ? `\n请勿重复以下已推荐过的休息活动：${params.excludeIds.join('、')}`
+      ? `\n请勿重复以下已推荐过的休息活动：${params.excludeIds.slice(-6).map(id => id.slice(0, 80)).join('、')}`
       : '';
 
   const prompt = `请作为大学学业健康与认知科学助手，分析以下学生已连续专注 50 分钟的待办任务复杂度，并为接下来的 5 分钟小憩推荐 1 项最匹配的恢复活动（例如：Stretch your shoulders、Drink water、Look at something 20 feet away、Box breathing 等）。
@@ -47,71 +49,32 @@ ${cleanDesc ? `任务说明：${cleanDesc}\n` : ''}${courseCtx ? `${courseCtx}\n
 - "complexityTag": 任务复杂度与疲劳类型标签（如 "高脑力与视觉负荷 · 深度推导/屏幕凝视"）
 - "reason": 一句话科学解释为什么该任务适合这项 5 分钟恢复活动（25~55字）`;
 
-  try {
-    const res = await CampusAPI.sendAIChat(prompt, {
-      type: 'proactive_break_suggestion',
-      taskTitle: cleanTitle,
-      taskDescription: cleanDesc,
-      priority: params.priority,
-      courseName: params.courseName,
-    });
-
-    if (res && res.reply) {
-      const parsed = parseGeminiBreakSuggestion(res.reply, params.excludeIds);
-      if (parsed) {
-        return parsed;
-      }
-    }
-  } catch (err) {
-    console.warn('[BreakSuggestionAI] Gemini proxy fallback triggered:', err);
-  }
-
-  return buildComplexityAwareBreakSuggestion(params);
+  const response = await requestAi(prompt, { operation: 'break_suggestion' });
+  const result = resolveAiTool(response, reply => {
+    const suggestion = parseBreakSuggestion(reply, params.excludeIds);
+    return suggestion ? { value: suggestion } : null;
+  }, () => buildComplexityAwareBreakSuggestion(params));
+  return { ...result.value, ai: result.ai };
 }
 
-function parseGeminiBreakSuggestion(
+function parseBreakSuggestion(
   replyText: string,
   excludeIds?: string[]
 ): BreakSuggestionItem | null {
-  if (replyText.includes('CampusOS 智能校园解答')) {
-    return null;
-  }
-
-  const jsonMatch = replyText.match(/\{[\s\S]*?\}/);
-  if (!jsonMatch) return null;
-
-  try {
-    const obj = JSON.parse(jsonMatch[0]);
-    if (
-      obj &&
-      typeof obj.activityTitle === 'string' &&
-      obj.activityTitle.trim().length > 0 &&
-      typeof obj.reason === 'string' &&
-      obj.reason.trim().length > 0
-    ) {
-      const title = obj.activityTitle.trim();
-      if (excludeIds && excludeIds.includes(title)) {
-        return null;
-      }
-      return {
-        id: title,
-        activityTitle: title,
-        englishCue:
-          typeof obj.englishCue === 'string' && obj.englishCue.trim().length > 0
-            ? obj.englishCue.trim()
-            : 'Take a mindful 5-minute break',
-        complexityTag:
-          typeof obj.complexityTag === 'string' && obj.complexityTag.trim().length > 0
-            ? obj.complexityTag.trim()
-            : '中高专注负荷 · 连续 50m 深度投入',
-        reason: obj.reason.trim(),
-      };
-    }
-  } catch {
-    return null;
-  }
-
-  return null;
+  const data = parseAiJson(replyText);
+  if (!data || typeof data !== 'object') return null;
+  const obj = data as Record<string, unknown>;
+  if (typeof obj.activityTitle !== 'string' || !obj.activityTitle.trim() ||
+      typeof obj.reason !== 'string' || !obj.reason.trim()) return null;
+  const title = obj.activityTitle.trim().slice(0, 80);
+  if (excludeIds?.includes(title)) return null;
+  return {
+    id: title,
+    activityTitle: title,
+    englishCue: typeof obj.englishCue === 'string' ? obj.englishCue.trim().slice(0, 100) : 'Take a short break',
+    complexityTag: typeof obj.complexityTag === 'string' ? obj.complexityTag.trim().slice(0, 100) : '专注后的短休息',
+    reason: obj.reason.trim().slice(0, 240),
+  };
 }
 
 function buildComplexityAwareBreakSuggestion(

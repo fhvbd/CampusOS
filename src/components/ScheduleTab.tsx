@@ -1,4 +1,6 @@
 import { campusWeekday } from '../lib/campusClock';
+import { courseOccurrenceKey, coursesInWeek, NO_CALENDAR_OVERRIDES } from '../lib/courseOccurrences';
+import { useRepositoryValue } from '../storage/useRepositoryValue';
 import React, { useState } from 'react';
 import { 
   ChevronLeft, 
@@ -46,15 +48,17 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
   const [viewMode, setViewMode] = useState<'week' | 'day' | 'month' | 'exam'>('week');
   const [selectedDay, setSelectedDay] = useState<number>(1); // Monday = 1
 
-  // Filter courses active in selected week
-  const weekCourses = courses.filter(c => c.weeks.includes(selectedWeek));
+  const overrides = useRepositoryValue('calendarOverrides', NO_CALENDAR_OVERRIDES);
+  const weekCourses = coursesInWeek(courses, overrides, settings.semester_start_date, selectedWeek)
+    .map(item => ({ ...item, day: item.date ? campusWeekday(item.date) : item.course.day_of_week }));
   
   // Total credits
-  const totalCredits = weekCourses.reduce((acc, curr) => acc + curr.credits, 0);
+  const totalCredits = [...new Map(weekCourses.map(({ course }) => [course.id, course])).values()]
+    .reduce((total, course) => total + course.credits, 0);
 
   // Exam list
   const examCourses = courses.filter(c => !!c.exam_date).sort((a, b) => {
-    return (a.exam_date || '').localeCompare(b.exam_date || '');
+    return (overrides[`course_${a.id}`]?.newDate ?? a.exam_date ?? '').localeCompare(overrides[`course_${b.id}`]?.newDate ?? b.exam_date ?? '');
   });
 
   const days = [1, 2, 3, 4, 5, 6, 7];
@@ -215,55 +219,22 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
 
                       {/* Days Col 1-7 */}
                       {days.map(dayIndex => {
-                        // Find course starting at this period and day
-                        const courseStartingHere = weekCourses.find(
-                          c => c.day_of_week === dayIndex && c.start_period === period
-                        );
-
-                        // Find if covered by a multi-period course that started earlier
-                        const isCoveredByPrevious = weekCourses.some(
-                          c => c.day_of_week === dayIndex &&
-                               c.start_period < period &&
-                               c.start_period + c.period_count > period
-                        );
-
-                        if (isCoveredByPrevious) {
-                          // This cell is visually merged into the starting card
-                          return null;
-                        }
-
-                        if (courseStartingHere) {
-                          const colorConfig = COURSE_COLOR_MAP[courseStartingHere.color] || COURSE_COLOR_MAP.blue;
-                          return (
-                            <div
-                              key={dayIndex}
-                              onClick={() => onSelectCourse(courseStartingHere)}
-                              style={{ gridRow: `span ${courseStartingHere.period_count}` }}
-                              className={`m-1.5 p-3 rounded-2xl border transition-all cursor-pointer hover:shadow-lg hover:scale-[1.02] active:scale-98 flex flex-col justify-between backdrop-blur-md ${colorConfig.lightBg} shadow-xs`}
-                            >
-                              <div className="space-y-1.5">
-                                <div className="text-xs font-black leading-tight line-clamp-2 drop-shadow-2xs">
-                                  {courseStartingHere.course_name}
-                                </div>
-                                <div className="text-[11px] opacity-90 flex items-center gap-1 font-bold">
-                                  <MapPin className="h-3 w-3 shrink-0" />
-                                  <span className="truncate">{courseStartingHere.classroom}</span>
-                                </div>
-                              </div>
-
-                              <div className="mt-2 pt-1.5 border-t border-black/5 text-[10px] font-bold opacity-80 flex items-center justify-between">
-                                <span>{courseStartingHere.teacher}</span>
-                                <span>{courseStartingHere.credits}学分</span>
-                              </div>
-                            </div>
-                          );
-                        }
-
+                        const starting = weekCourses.filter(item => item.day === dayIndex && item.course.start_period === period);
                         return (
-                          <div
-                            key={dayIndex}
-                            className="p-1 border-r border-white/50 last:border-r-0 hover:bg-blue-500/10 transition-colors"
-                          />
+                          <div key={dayIndex} data-week-day={dayIndex}
+                            className="space-y-1 border-r border-white/50 p-1 last:border-r-0">
+                            {starting.map(({ course, originalDate }) => {
+                              const color = COURSE_COLOR_MAP[course.color] || COURSE_COLOR_MAP.blue;
+                              return (
+                                <button key={courseOccurrenceKey(course.id, originalDate)} type="button"
+                                  onClick={() => onSelectCourse(course)}
+                                  className={`flex w-full flex-col gap-1 rounded-xl border p-2 text-left text-xs font-bold ${color.lightBg}`}>
+                                  <span>{course.course_name}</span>
+                                  <span className="text-[10px]">{course.start_period}–{course.start_period + course.period_count - 1} 节 · {course.classroom}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
                         );
                       })}
 
@@ -297,19 +268,19 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
           </div>
 
           <div className="space-y-4">
-            {weekCourses.filter(c => c.day_of_week === selectedDay).length === 0 ? (
+            {weekCourses.filter(item => item.day === selectedDay).length === 0 ? (
               <div className="glass-panel rounded-3xl p-12 text-center text-slate-400 text-xs font-medium">
                 {getFullDayName(selectedDay)} 没有安排课程 🌴
               </div>
             ) : (
               weekCourses
-                .filter(c => c.day_of_week === selectedDay)
-                .sort((a, b) => a.start_period - b.start_period)
-                .map(course => {
+                .filter(item => item.day === selectedDay)
+                .sort((a, b) => a.course.start_period - b.course.start_period)
+                .map(({ course, originalDate }) => {
                   const colorConfig = COURSE_COLOR_MAP[course.color] || COURSE_COLOR_MAP.blue;
                   return (
                     <div
-                      key={course.id}
+                      key={courseOccurrenceKey(course.id, originalDate)}
                       onClick={() => onSelectCourse(course)}
                       className="glass-panel-interactive rounded-3xl p-6 cursor-pointer flex items-center justify-between gap-5"
                     >
@@ -378,7 +349,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                 <div className="space-y-2.5 text-xs text-slate-700 bg-white/60 p-4 rounded-2xl border border-white/80">
                   <div className="flex items-center justify-between">
                     <span className="text-slate-400 font-medium">考试日期：</span>
-                    <span className="font-bold text-slate-800 font-mono">{course.exam_date}</span>
+                    <span className="font-bold text-slate-800 font-mono">{overrides[`course_${course.id}`]?.newDate ?? course.exam_date}</span>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-slate-400 font-medium">考试时间：</span>
@@ -408,7 +379,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
 
       {/* 4.5. Deep-Work & Restorative Break Pattern Visualization Card */}
       <ScheduleDeepWorkVisualizer
-        courses={courses}
+        courses={weekCourses.map(({ course, day }) => ({ ...course, day_of_week: day, weeks: [selectedWeek] }))}
         tasks={tasks}
         selectedWeek={selectedWeek}
         selectedDay={viewMode === 'day' ? selectedDay : undefined}

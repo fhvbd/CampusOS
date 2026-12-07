@@ -1,5 +1,6 @@
 import { repository, RepositoryConflictError } from '../storage/repository';
 import { useRepositoryValue } from '../storage/useRepositoryValue';
+import { courseOccurrenceKey, coursesOnDate, moveCourseOccurrence, NO_CALENDAR_OVERRIDES, type CourseOccurrence } from '../lib/courseOccurrences';
 import type { CalendarEventOverride } from '../storage/database';
 import { campusCalendarDate, campusDate, campusDeadlineDate, getSemesterWeek, normalizeCampusDeadline, utcDate } from '../lib/campusClock';
 import React, { useState, useMemo, useEffect } from 'react';
@@ -40,7 +41,11 @@ import { Course, AppSettings, Task } from '../types';
 import { COURSE_COLOR_MAP, getFullDayName, getDayName } from '../lib/utils';
 import { detectTaskAutoTag, getTaskTagIcon } from '../lib/taskTags';
 
-const NO_OVERRIDES: Record<string, CalendarEventOverride> = {};
+type CalendarMove = { id: string; type: 'task' | 'course'; title: string; currentDate: string; originalDate?: string; priority?: string };
+
+function occurrenceMove({ course, date, originalDate }: CourseOccurrence): CalendarMove {
+  return { id: course.id, type: 'course', title: course.course_name, currentDate: date, originalDate };
+}
 
 interface MonthCalendarViewProps {
   courses: Course[];
@@ -77,26 +82,15 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
   const [listFilter, setListFilter] = useState<'all' | 'high_priority' | 'deadlines' | 'courses' | 'exams'>('all');
   const [workloadFilter, setWorkloadFilter] = useState<'all' | 'deadlines' | 'exams' | 'heavy'>('all');
 
-  const eventOverrides = useRepositoryValue('calendarOverrides', NO_OVERRIDES);
+  const eventOverrides = useRepositoryValue('calendarOverrides', NO_CALENDAR_OVERRIDES);
 
-  const [draggingItem, setDraggingItem] = useState<{
-    id: string;
-    type: 'task' | 'course';
-    title: string;
-    priority?: string;
-    currentDate: string;
-  } | null>(null);
+  const [draggingItem, setDraggingItem] = useState<CalendarMove | null>(null);
 
   const [dragOverDate, setDragOverDate] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Quick Reschedule Modal State (Mobile fallback)
-  const [rescheduleModalItem, setRescheduleModalItem] = useState<{
-    id: string;
-    type: 'task' | 'course';
-    title: string;
-    currentDate: string;
-  } | null>(null);
+  const [rescheduleModalItem, setRescheduleModalItem] = useState<CalendarMove | null>(null);
   const [targetRescheduleDate, setTargetRescheduleDate] = useState<string>('');
 
   const year = currentDate.getUTCFullYear();
@@ -144,7 +138,7 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
   // Drag and Drop Handlers
   const handleDragStart = (
     e: React.DragEvent,
-    item: { id: string; type: 'task' | 'course'; title: string; priority?: string; currentDate: string }
+    item: CalendarMove
   ) => {
     e.dataTransfer.setData('application/json', JSON.stringify(item));
     e.dataTransfer.effectAllowed = 'move';
@@ -183,15 +177,19 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
   }
 
   const executeEventMove = async (
-    item: { id: string; type: 'task' | 'course'; title: string; currentDate: string },
+    item: CalendarMove,
     targetDateStr: string,
   ) => {
     if (item.currentDate === targetDateStr) return true;
     const key = item.type === 'course' ? `course_${item.id}` : item.id;
     try {
-      await repository.transact(['calendarOverrides', 'tasks'], current => {
+      if (item.originalDate) {
+        await moveCourseOccurrence(item.id, item.originalDate, targetDateStr, item.currentDate);
+      } else await repository.transact(['calendarOverrides', 'tasks', 'courses'], current => {
         const overrides = current.calendarOverrides ?? {};
         if (JSON.stringify(overrides[key]) !== JSON.stringify(eventOverrides[key])) throw new RepositoryConflictError();
+        const source = item.type === 'course' ? current.courses?.find(course => course.id === item.id) : current.tasks?.find(task => task.id === item.id);
+        if (!source) throw new RepositoryConflictError();
         const nextOverride: CalendarEventOverride = {
           id: item.id, type: item.type, title: item.title,
           originalDate: overrides[key]?.originalDate ?? item.currentDate,
@@ -203,7 +201,10 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
         };
         return { changes, result: undefined };
       });
-    } catch { return false; }
+    } catch (error) {
+      setToastMessage(error instanceof Error ? error.message : '改期保存失败');
+      return false;
+    }
 
     setToastMessage(`已将「${item.title}」排期调整至 ${targetDateStr}，已保存到本机`);
     setTimeout(() => setToastMessage(null), 3500);
@@ -256,7 +257,7 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
       isCurrentMonth: boolean;
       isToday: boolean;
       semesterWeek: number | null;
-      courses: Course[];
+      courses: CourseOccurrence[];
       deadlines: Task[];
       highPriorityDeadlines: Task[];
       exams: Course[];
@@ -267,14 +268,7 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
     const buildCellForDate = (d: Date, isCurrentMonth: boolean, dayNumber: number) => {
       const dStr = formatDateStr(d);
       const semWeek = getSemesterWeek(settings.semester_start_date, dStr)?.week ?? null;
-      const dayOfWeek = d.getUTCDay() === 0 ? 7 : d.getUTCDay();
-
-      // Courses for this day of week
-      const dayCourses = semWeek
-        ? courses
-            .filter(c => c.day_of_week === dayOfWeek && c.weeks.includes(semWeek))
-            .sort((a, b) => a.start_period - b.start_period)
-        : [];
+      const dayCourses = coursesOnDate(courses, eventOverrides, settings.semester_start_date, dStr);
 
       // Deadlines matching this dateStr (taking into account local storage event overrides)
       const dayDeadlines = tasks.filter(t => {
@@ -402,7 +396,7 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
     });
 
     const totalPeriods = currentMonthCells.reduce((acc, c) => {
-      return acc + c.courses.reduce((sum, course) => sum + course.period_count, 0);
+      return acc + c.courses.reduce((sum, { course }) => sum + course.period_count, 0);
     }, 0);
 
     let workloadRating: 'light' | 'moderate' | 'heavy' | 'critical' = 'moderate';
@@ -874,6 +868,7 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
                 return (
                   <div
                     key={cell.dateStr}
+                    data-calendar-date={cell.dateStr}
                     onClick={() => setSelectedDayStr(cell.dateStr)}
                     onDragOver={(e) => handleDragOver(e, cell.dateStr)}
                     onDragLeave={(e) => handleDragLeave(e, cell.dateStr)}
@@ -1073,11 +1068,15 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
                       {/* 4. Courses */}
                       {cell.courses
                         .slice(0, (cell.deadlines.length > 0 || cell.exams.length > 0) ? 1 : 2)
-                        .map(course => {
+                        .map(occurrence => {
+                          const { course, originalDate } = occurrence;
                           const colorConfig = COURSE_COLOR_MAP[course.color] || COURSE_COLOR_MAP.blue;
                           return (
                             <div
-                              key={`course-${course.id}`}
+                              key={courseOccurrenceKey(course.id, originalDate)}
+                              draggable
+                              onDragStart={event => handleDragStart(event, occurrenceMove(occurrence))}
+                              onDragEnd={handleDragEnd}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 onSelectCourse(course);
@@ -1170,11 +1169,16 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
                     </div>
                   ) : (
                     <div className="space-y-2.5">
-                      {selectedDayCell.courses.map(course => {
+                      {selectedDayCell.courses.map(occurrence => {
+                        const { course, originalDate, date } = occurrence;
+                        const key = courseOccurrenceKey(course.id, originalDate);
                         const colorConfig = COURSE_COLOR_MAP[course.color] || COURSE_COLOR_MAP.blue;
                         return (
                           <div
-                            key={course.id}
+                            key={key}
+                            draggable
+                            onDragStart={event => handleDragStart(event, occurrenceMove(occurrence))}
+                            onDragEnd={handleDragEnd}
                             onClick={() => onSelectCourse(course)}
                             className="p-3.5 rounded-2xl bg-white/80 hover:bg-white border border-white/90 shadow-2xs hover:shadow-xs transition-all cursor-pointer flex items-center justify-between gap-3 group"
                           >
@@ -1200,9 +1204,17 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
                               </div>
                             </div>
 
-                            <span className="text-[11px] font-bold text-blue-600 bg-blue-50 px-2 py-1 rounded-lg border border-blue-100 shrink-0">
-                              详情
-                            </span>
+                            <div className="flex shrink-0 gap-2 text-xs font-bold text-blue-700">
+                              <button type="button" onClick={event => {
+                                event.stopPropagation();
+                                setRescheduleModalItem(occurrenceMove(occurrence));
+                                setTargetRescheduleDate(date);
+                              }}>单次改期</button>
+                              {date !== originalDate && <button type="button" onClick={event => {
+                                event.stopPropagation();
+                                void handleRevertSingleOverride(key);
+                              }}>撤销改期</button>}
+                            </div>
                           </div>
                         );
                       })}
@@ -1603,11 +1615,11 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
                     })}
 
                     {/* 3. Courses */}
-                    {cell.courses.map(course => {
+                    {cell.courses.map(({ course, originalDate }) => {
                       const colorConfig = COURSE_COLOR_MAP[course.color] || COURSE_COLOR_MAP.blue;
                       return (
                         <div
-                          key={`agenda-course-${course.id}`}
+                          key={courseOccurrenceKey(course.id, originalDate)}
                           onClick={() => onSelectCourse(course)}
                           className="p-3 rounded-2xl bg-white/80 hover:bg-white border border-white/90 cursor-pointer shadow-2xs space-y-1.5 transition-all group"
                         >

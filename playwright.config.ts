@@ -1,6 +1,7 @@
 import { defineConfig } from '@playwright/test';
 
-const baseURL = 'http://127.0.0.1:3000';
+const port = process.env.PLAYWRIGHT_PORT ?? '3000';
+const baseURL = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
   testDir: './tests/e2e',
@@ -14,6 +15,7 @@ export default defineConfig({
   },
   webServer: {
     command: 'npm run dev',
+    env: { PORT: port },
     url: `${baseURL}/api/health`,
     reuseExistingServer: false,
   },

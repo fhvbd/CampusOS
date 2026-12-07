@@ -62,7 +62,7 @@ interface HomeTabProps {
   customCategories?: CustomTaskCategory[];
   onReorderTasks?: (reorderedTasks: Task[]) => void;
   onSelectTask?: (task: Task) => void;
-  onSaveTask?: (task: Task) => void;
+  onSaveTask?: (task: Task) => void | Promise<void>;
   onStartTaskFocus?: (task: Task) => void;
   showToast?: (message: string) => void;
   activeTagFilter?: string;
@@ -244,19 +244,13 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           </div>
         </div>
 
-        {/* AI Insight & Next Class Radar Pill (Liquid Glass Ribbon) */}
-        <div className="mt-8 pt-6 border-t border-white/20 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
-          <div className="flex items-center gap-3 text-white/90">
-            <span className="flex h-2.5 w-2.5 rounded-full bg-emerald-400 animate-ping shrink-0" />
-            <span className="font-medium leading-relaxed">
-              💡 <strong>AI 建议</strong>：本周国家奖学金申报开放中；工程制图大作业将于明晚截止，建议优先安排。
-            </span>
-          </div>
+        {/* 自习计划与问答入口 */}
+        <div className="mt-8 pt-6 border-t border-white/20 flex flex-col sm:flex-row sm:items-center gap-4 text-xs">
           <div className="flex items-center gap-2.5 flex-wrap self-start sm:self-auto shrink-0">
             <button
               onClick={() => setIsStudyPlanModalOpen(true)}
               className="inline-flex items-center gap-2 font-black text-indigo-950 bg-white/90 hover:bg-white active:scale-95 transition-all px-4 py-2 rounded-xl border border-white shadow-md shadow-black/10 cursor-pointer backdrop-blur-md shrink-0"
-              title="使用 Gemini 智能生成专属自习与备考时间表"
+              title="生成自习与备考时间表"
             >
               <Sparkles className="h-4 w-4 text-purple-600 animate-pulse" />
               <span>智能自习规划 (Smart Study Plan)</span>
@@ -1202,7 +1196,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
 
       </div>
 
-      {/* Smart Study Plan Modal (Gemini Powered) */}
+      {/* 自习与备考计划弹窗 */}
       <SmartStudyPlanModal
         isOpen={isStudyPlanModalOpen}
         onClose={() => setIsStudyPlanModalOpen(false)}

@@ -1,5 +1,7 @@
 import { campusTime } from '../lib/campusClock';
 import { Task, Course } from '../types';
+import { parseAiJson, requestAi, resolveAiTool } from './aiClient';
+import type { AiMetadata } from '../lib/aiContract';
 
 export interface FollowUpStudyTopic {
   title: string;
@@ -10,6 +12,7 @@ export interface FollowUpStudyTopic {
 }
 
 export interface SessionSummaryData {
+  ai?: AiMetadata;
   id: string;
   completedAt: string;
   subject: string;
@@ -150,7 +153,7 @@ const DOMAIN_FOLLOWUP_TOPICS: Record<string, FollowUpStudyTopic[]> = {
   ],
 };
 
-export function generateSessionSummary({
+export function buildSessionSummary({
   subject,
   duration,
   completedSessionsToday,
@@ -243,4 +246,36 @@ export function generateSessionSummary({
     followUpTopics: selectedTopics,
     aiEncouragement,
   };
+}
+
+export async function generateSessionSummary(summary: SessionSummaryData): Promise<SessionSummaryData> {
+  const prompt = [
+    '为一次已结束的大学学习专注写一句鼓励，并提供 1 到 3 个可以继续学习的主题。',
+    '请只输出 JSON 对象，包含 encouragement（字符串）和 topics（对象数组）。',
+    '每项 topics 包含 title、description 和 actionQuery（三个字符串）。不要推断实际完成的事项。',
+    JSON.stringify({ subject: summary.subject.slice(0, 120), minutes: summary.durationMinutes }),
+  ].join('\n');
+  const response = await requestAi(prompt, { operation: 'session_summary' });
+  const result = resolveAiTool(response, reply => {
+    const data = parseAiJson(reply);
+    if (!data || typeof data !== 'object') return null;
+    const { encouragement, topics } = data as Record<string, unknown>;
+    if (typeof encouragement !== 'string' || !encouragement.trim() ||
+        !Array.isArray(topics) || !topics.length || topics.length > 3) return null;
+    const followUpTopics: FollowUpStudyTopic[] = [];
+    const levels = ['基础巩固', '进阶提升', '考前冲刺'] as const;
+    for (const [index, topic] of topics.entries()) {
+      if (!topic || typeof topic.title !== 'string' || !topic.title.trim() ||
+          typeof topic.description !== 'string' || !topic.description.trim() ||
+          typeof topic.actionQuery !== 'string' || !topic.actionQuery.trim()) return null;
+      followUpTopics.push({
+        title: topic.title.trim().slice(0, 100),
+        description: topic.description.trim().slice(0, 240),
+        actionQuery: topic.actionQuery.trim().slice(0, 200),
+        difficulty: levels[index],
+      });
+    }
+    return { value: { aiEncouragement: encouragement.trim().slice(0, 240), followUpTopics } };
+  }, () => ({ aiEncouragement: summary.aiEncouragement, followUpTopics: summary.followUpTopics }));
+  return { ...summary, ...result.value, ai: result.ai };
 }

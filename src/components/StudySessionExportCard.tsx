@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { useFocusHistory } from '../storage/useRepositoryValue';
 import { 
   FileSpreadsheet, 
   FileText, 
@@ -23,6 +24,7 @@ import {
   getAggregatedStudyData, 
   exportStudyDataToCsv, 
   exportStudyDataToPdf,
+  exportStudyDataToMarkdown,
   StudyExportItem,
   StudyExportSummary 
 } from '../lib/studyExport';
@@ -46,9 +48,8 @@ export const StudySessionExportCard: React.FC<StudySessionExportCardProps> = ({
   const [exportFeedback, setExportFeedback] = useState<string | null>(null);
 
   // Compute aggregated study session and task completion data
-  const { items, summary } = useMemo(() => {
-    return getAggregatedStudyData(tasks, selectedRange);
-  }, [tasks, selectedRange]);
+  const history = useFocusHistory();
+  const { items, summary } = useMemo(() => getAggregatedStudyData(tasks, selectedRange, history), [tasks, selectedRange, history]);
 
   // Handle CSV Export
   const handleExportCsv = () => {
@@ -95,11 +96,11 @@ export const StudySessionExportCard: React.FC<StudySessionExportCardProps> = ({
             <div className="flex items-center gap-2.5">
               <h3 className="font-black text-lg sm:text-xl text-slate-900">学业自习与待办数据导出</h3>
               <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-blue-500/15 text-blue-700 border border-blue-500/25">
-                PDF & CSV
+                PDF · Markdown · CSV
               </span>
             </div>
             <p className="text-xs text-slate-500 font-medium mt-0.5">
-              将深度专注时长、获得学业 XP 与待办完成度归档为电子表格或官方排版 PDF 报告
+              导出专注历史、完成待办与已记录的 XP
             </p>
           </div>
         </div>
@@ -154,7 +155,7 @@ export const StudySessionExportCard: React.FC<StudySessionExportCardProps> = ({
             {summary.totalFocusMinutes} <span className="text-xs font-semibold text-slate-500">分</span>
           </div>
           <div className="text-[10px] text-blue-600 font-medium">
-            约 {summary.totalFocusHours} 小时专注心流
+            共 {summary.totalFocusSessions} 次专注
           </div>
         </div>
 
@@ -193,10 +194,10 @@ export const StudySessionExportCard: React.FC<StudySessionExportCardProps> = ({
             <Award className="h-4 w-4 text-purple-600" />
           </div>
           <div className="text-xl sm:text-2xl font-black text-purple-600 font-mono">
-            {summary.averageEfficiency} <span className="text-xs font-semibold text-slate-500">分</span>
+            {summary.averageEfficiency ?? '—'} <span className="text-xs font-semibold text-slate-500">分</span>
           </div>
           <div className="text-[10px] text-purple-700 font-medium">
-            {summary.averageEfficiency >= 88 ? '高能沉浸自习状态' : '平稳自律学风'}
+            按已评分的专注记录统计
           </div>
         </div>
       </div>
@@ -220,7 +221,7 @@ export const StudySessionExportCard: React.FC<StudySessionExportCardProps> = ({
         </div>
 
         {/* Dual Export Buttons (CSV & PDF) */}
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           {/* Export CSV Button */}
           <button
             type="button"
@@ -245,6 +246,11 @@ export const StudySessionExportCard: React.FC<StudySessionExportCardProps> = ({
           >
             <FileText className="h-4 w-4" />
             <span>{exportingType === 'pdf' ? '正在排版 PDF...' : '导出 PDF 报告'}</span>
+          </button>
+          <button type="button" onClick={() => exportStudyDataToMarkdown(items, summary)}
+            disabled={exportingType !== null || items.length === 0}
+            className="rounded-2xl border border-indigo-200 px-4 py-2.5 text-xs font-bold text-indigo-700 disabled:opacity-50">
+            导出 Markdown
           </button>
         </div>
       </div>

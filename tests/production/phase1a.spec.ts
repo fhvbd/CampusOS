@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { readdir, stat } from 'node:fs/promises';
+import { readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
@@ -183,6 +183,8 @@ test('T3 与功能入口：非东八区浏览器显示上海学期周，暂缓�
 });
 
 test('T1：旧资料、待办状态与顺序、通知收藏及双向已读状态跨刷新和 Express 重启保留', async ({ context }) => {
+  // 此用例包含迁移、服务重启、备份下载和多次重开，单独预留执行时间。
+  test.setTimeout(60_000);
   const port = await availablePort();
   let server = await startProduction(port);
   const course = INITIAL_COURSES[0];
@@ -252,9 +254,15 @@ test('T1：旧资料、待办状态与顺序、通知收藏及双向已读状态
     expect(calls).toEqual([]);
 
     await expect(page.getByRole('button', { name: /充值/ })).toHaveCount(0);
-    const download = page.waitForEvent('download');
     await page.locator('#profile-backup-data-btn').click();
-    expect((await download).suggestedFilename()).toMatch(/^CampusOS_Backup_.*\.json$/);
+    const backup = page.getByRole('dialog', { name: '导出完整备份' });
+    await expect(backup).toBeVisible();
+    const download = page.waitForEvent('download');
+    await backup.getByRole('button', { name: '下载 JSON', exact: true }).click();
+    const exported = await download;
+    expect(exported.suggestedFilename()).toMatch(/^CampusOS_Backup_.*\.json$/);
+    expect(await exported.failure()).toBeNull();
+    await backup.getByRole('button', { name: '关闭', exact: true }).click();
     await page.getByText('本机存储就绪', { exact: true }).click();
     await expect(page.getByText(/最近发起备份 · \d{4}-\d{2}-\d{2}/)).toBeVisible();
     await context.setOffline(true);
@@ -305,6 +313,179 @@ test('T7 空态：历史、连胜和每个热力图日期均为零', async ({ pa
     await expect(page.getByText('暂无符合筛选条件的学程记录')).toBeVisible();
     expect(await page.evaluate(() => localStorage.getItem('campus_os_pomodoro_history_records_v1'))).toBeNull();
   } finally {
+    await server.stop();
+  }
+});
+
+test('T9：生产应用离线重开、编辑持久化与手动更新', async ({ page, context, request }) => {
+  const server = await startProduction(await availablePort());
+  const workerPath = 'dist/client/sw.js';
+  let worker: string | undefined;
+  try {
+    const blockedFontRequests: string[] = [];
+    context.on('request', req => {
+      if (/fonts\.googleapis\.com|fonts\.gstatic\.com/.test(req.url())) blockedFontRequests.push(req.url());
+    });
+    await openLegacyOrigin(page, server.origin);
+    await page.evaluate(({ course, settings }) => {
+      localStorage.setItem('campus_os_courses_v1', JSON.stringify([course]));
+      localStorage.setItem('campus_os_settings_v1', JSON.stringify(settings));
+    }, { course: { ...INITIAL_COURSES[0], course_name: '离线验证课程' }, settings: INITIAL_SETTINGS });
+    await migrateFromUi(page, server.origin);
+    const html = await (await request.get(server.origin)).text();
+    expect(html).not.toMatch(/fonts\.googleapis\.com|fonts\.gstatic\.com/);
+    const manifest = await (await request.get(server.origin + '/manifest.json')).json();
+    for (const size of [192, 512]) {
+      const entry = manifest.icons.find(icon => icon.sizes === size + 'x' + size && icon.type === 'image/png');
+      expect(entry).toBeTruthy();
+      const png = await (await request.get(server.origin + entry.src)).body();
+      expect(png.readUInt32BE(16)).toBe(size);
+      expect(png.readUInt32BE(20)).toBe(size);
+    }
+    await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+    await page.getByTitle('添加到桌面 & PWA 沉浸运行', { exact: true }).click();
+    const pwa = page.getByRole('dialog', { name: '安装与离线使用' });
+    await expect(pwa.getByRole('status')).toContainText('应用文件已就绪');
+    await pwa.getByRole('button', { name: '关闭安装说明' }).click();
+    const originalCaches = await page.evaluate(() => caches.keys());
+    expect(originalCaches.filter(name => name.startsWith('campusos-shell-'))).toHaveLength(1);
+
+    await context.setOffline(true);
+    await page.close();
+    const offline = await context.newPage();
+    await offline.clock.setFixedTime(new Date('2026-12-07T06:00:00Z'));
+    await offline.goto(server.origin, { waitUntil: 'domcontentloaded' });
+    await expect(offline.getByText('本机存储就绪', { exact: true })).toBeVisible();
+    await expect(offline.getByText('离线验证课程', { exact: true }).first()).toBeVisible();
+    await offline.locator('#nav-desktop-schedule').click();
+    await expect(offline.getByText('周课表', { exact: true }).first()).toBeVisible();
+    await expect(offline.getByText('离线验证课程', { exact: true }).first()).toBeVisible();
+    await offline.locator('#nav-desktop-home').click();
+    const taskList = offline.locator('div.glass-panel').filter({
+      has: offline.getByRole('heading', { name: '待办任务清单', exact: true }),
+    });
+    await taskList.getByRole('button', { name: /^新建学习\/作业待办/ }).click();
+    await offline.getByPlaceholder(/^例如：周五计算机网络/).fill('断网创建的待办');
+    await offline.getByRole('button', { name: '保存待办', exact: true }).click();
+    const task = taskList.locator('div[draggable]').filter({ hasText: '断网创建的待办' });
+    await expect(task).toBeVisible();
+    await task.getByTitle('编辑待办及具体时间', { exact: true }).click();
+    await offline.getByPlaceholder(/^例如：周五计算机网络/).fill('断网修改的待办');
+    await offline.getByRole('button', { name: '保存待办', exact: true }).click();
+    await expect(offline.getByText('待办已保存到本机', { exact: true })).toBeVisible();
+    await offline.reload({ waitUntil: 'domcontentloaded' });
+    await expect(taskList.getByText('断网修改的待办', { exact: true })).toBeVisible();
+    expect(await offline.evaluate(async () => {
+      try { await fetch('/api/health'); return true; } catch { return false; }
+    })).toBe(false);
+
+    worker = await readFile(workerPath, 'utf8');
+    const updatedWorker = worker.replace(/campusos-shell-[a-f0-9]+/, 'campusos-shell-c0ffee');
+    expect(updatedWorker).not.toBe(worker);
+    await writeFile(workerPath, updatedWorker);
+    await context.setOffline(false);
+    await offline.evaluate(async () => { await (await navigator.serviceWorker.ready).update(); });
+    await expect(offline.getByText('新版已就绪', { exact: true })).toBeVisible();
+    await expect(taskList.getByText('断网修改的待办', { exact: true })).toBeVisible();
+    const navigated = offline.waitForEvent('framenavigated');
+    await offline.getByRole('button', { name: '刷新应用', exact: true }).click();
+    await navigated;
+    await expect(taskList.getByText('断网修改的待办', { exact: true })).toBeVisible();
+
+    const cached = await offline.evaluate(async () => {
+      const cacheNames = await caches.keys();
+      const urls = (await Promise.all(cacheNames.map(async name => (await (await caches.open(name)).keys()).map(r => r.url)))).flat();
+      return { cacheNames, urls };
+    });
+    expect(cached.cacheNames.filter(name => name.startsWith('campusos-shell-'))).toEqual(['campusos-shell-c0ffee']);
+    expect(cached.urls.every(url => url.startsWith(server.origin) && !url.includes('/api/'))).toBe(true);
+    expect(blockedFontRequests).toEqual([]);
+  } finally {
+    if (worker !== undefined) await writeFile(workerPath, worker);
+    await server.stop();
+  }
+});
+
+test('T11：文本附件四状态、当前档案、离线回执与计划写入确认', async ({ page, context }) => {
+  const server = await startProduction(await availablePort());
+  try {
+    await openLegacyOrigin(page, server.origin);
+    await page.evaluate(({ user, course }) => {
+      localStorage.setItem('campus_os_user_v1', JSON.stringify(user));
+      localStorage.setItem('campus_os_courses_v1', JSON.stringify([course]));
+    }, {
+      user: { ...INITIAL_USER, major: '园艺学' },
+      course: { ...INITIAL_COURSES[0], course_name: '植物生理学' },
+    });
+    await migrateFromUi(page, server.origin);
+    await page.locator('#nav-desktop-ai').click();
+    const choose = page.getByLabel('选择 TXT / Markdown 附件');
+    await expect(choose).toHaveAttribute('accept', '.txt,.md,.markdown');
+    await choose.setInputFiles({ name: '空白.md', mimeType: 'text/markdown', buffer: Buffer.alloc(0) });
+    await expect(page.getByText('已选择', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: '提取文本' }).click();
+    await expect(page.getByRole('alert')).toContainText('空文件');
+    await page.getByRole('button', { name: '取消附件' }).click();
+    await expect(page.getByText('已选择', { exact: true })).toHaveCount(0);
+
+    const text = '# 田间实验\n观察叶片';
+    await choose.setInputFiles({ name: '讲义.md', mimeType: 'text/markdown', buffer: Buffer.from(text) });
+    await page.getByRole('button', { name: '提取文本' }).click();
+    await expect(page.getByText('已提取文本', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: '纳入本次上下文' }).click();
+    await expect(page.getByText('已纳入上下文', { exact: true })).toBeVisible();
+    await page.getByText('发送范围预览', { exact: false }).click();
+    await expect(page.locator('pre').filter({ hasText: '观察叶片' })).toBeVisible();
+
+    const response = page.waitForResponse(res => res.url().endsWith('/api/ai/chat'));
+    const send = async (message: string) => {
+      await page.locator('#ai-chat-input').fill(message);
+      await page.locator('#ai-chat-send').click();
+    };
+    await send('整理讲义');
+    const chat = await response;
+    expect(chat.request().postDataJSON()).toMatchObject({
+      operation: 'chat', attachment: text, context: { major: '园艺学', courses: ['植物生理学'] },
+    });
+    expect(await chat.json()).toMatchObject({
+      source: 'server_rule', fallback_reason: 'missing_api_key', attachment_received: true,
+    });
+    await expect(page.getByText('已发送服务端', { exact: true })).toBeVisible();
+    await expect(page.getByText('服务端规则 · 服务端未配置模型密钥')).toBeVisible();
+
+    await page.getByRole('button', { name: '关闭附件记录' }).click();
+    await choose.setInputFiles({ name: '离线.txt', mimeType: 'text/plain', buffer: Buffer.from('离线附件') });
+    await page.getByRole('button', { name: '提取文本' }).click();
+    await page.getByRole('button', { name: '纳入本次上下文' }).click();
+    await context.setOffline(true);
+    await send('验证离线');
+    await expect(page.getByText('本次未收到服务端的附件回执。', { exact: false })).toBeVisible();
+    await expect(page.getByText('已纳入上下文', { exact: true })).toBeVisible();
+    await expect(page.getByText('已发送服务端', { exact: true })).toHaveCount(0);
+    await context.setOffline(false);
+
+    await page.locator('#nav-desktop-home').click();
+    await page.getByRole('button', { name: '智能自习规划 (Smart Study Plan)', exact: true }).click();
+    await expect(page.getByText('本机规则 · 服务端未配置模型密钥', { exact: false })).toBeVisible();
+    const firstPreview = page.getByRole('button', { name: '预览待办', exact: true }).first();
+    await firstPreview.click();
+    const preview = page.getByRole('dialog', { name: '预览计划待办' });
+    const plannedTitle = (await preview.locator('li strong').textContent())!;
+    expect(await testCoreRecord(page, 'tasks')).toBeUndefined();
+    await preview.getByRole('button', { name: '取消' }).click();
+    await firstPreview.click();
+    await preview.getByRole('button', { name: '确认加入待办' }).click();
+    await expect(preview).toHaveCount(0);
+    expect(await testCoreRecord(page, 'tasks')).toMatchObject([{ title: plannedTitle }]);
+
+    await page.getByRole('button', { name: '完成预览', exact: true }).click();
+    await page.getByRole('button', { name: /^新建学习\/作业待办/ }).click();
+    await page.getByPlaceholder(/^例如：周五计算机网络/).fill('整理田间实验数据');
+    await page.getByRole('button', { name: 'AI 智能拆解', exact: true }).click();
+    await expect(page.getByText('本机规则 · 服务端未配置模型密钥', { exact: true })).toBeVisible();
+    expect(await testCoreRecord(page, 'tasks')).toMatchObject([{ title: plannedTitle }]);
+  } finally {
+    await context.setOffline(false);
     await server.stop();
   }
 });

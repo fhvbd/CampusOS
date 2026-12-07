@@ -1,6 +1,6 @@
 import {
   databaseTransaction, domainRecord, openCampusDatabase, putDomain, readDatabase, DOMAIN_STORES,
-  type DatabaseRecords, type Domain, type DomainValues, type RepositoryData,
+  type DatabaseRecords, type Domain, type DomainValues, type DomainWrites, type RepositoryData,
 } from './database';
 import {
   captureLegacyStorage, LEGACY_KEYS, migrateLegacyStorage, preflightLegacyStorage,
@@ -11,7 +11,11 @@ export const REPOSITORY_STATUS_EVENT = 'campusos:local-storage-status';
 export const MIGRATION_SIGNAL_KEY = 'campusos:indexeddb-v1-migrated';
 
 type PrivateKey = typeof PRIVATE_LEGACY_KEYS[keyof typeof PRIVATE_LEGACY_KEYS];
-type EditableDomain = Exclude<Domain, 'legacyMigration' | 'legacyFocusAggregate'>;
+type EditableDomain = Exclude<Domain, 'legacyMigration'>;
+
+function valuesOf(records: DatabaseRecords) {
+  return Object.fromEntries(Object.entries(records).map(([key, record]) => [key, record?.value ?? undefined])) as DomainValues;
+}
 
 export class RepositoryConflictError extends Error {
   constructor() {
@@ -102,6 +106,13 @@ export class CampusRepository {
     if (this.remember(records)) this.notify();
   }
 
+  async read(domains: readonly Domain[]): Promise<DomainValues> {
+    if (!this.ready) throw new Error('本机数据库尚未就绪');
+    const stores = [...new Set(domains.map(key => DOMAIN_STORES[key]))];
+    return databaseTransaction(await this.connection(), stores, 'readonly', async tx =>
+      valuesOf(Object.fromEntries(await Promise.all(domains.map(async key => [key, await domainRecord(tx, key)])))));
+  }
+
   async set<K extends EditableDomain>(key: K, value: RepositoryData[K]): Promise<RepositoryData[K]> {
     return this.update(key, () => value);
   }
@@ -115,27 +126,26 @@ export class CampusRepository {
 
   async transact<T>(
     domains: readonly EditableDomain[],
-    edit: (values: DomainValues, current: DatabaseRecords) => { changes: DomainValues; result: T },
+    edit: (values: DomainValues, current: DatabaseRecords) => { changes: DomainWrites; result: T },
   ): Promise<T> {
     try {
       if (!this.ready) throw new Error('本机数据处于只读状态，请完成迁移后再保存');
       const db = await this.connection();
       const stores = [...new Set(domains.map(key => DOMAIN_STORES[key]))];
-      const { result, written } = await databaseTransaction(db, stores, 'readwrite', async tx => {
+      const { result, written, current } = await databaseTransaction(db, stores, 'readwrite', async tx => {
         const current: DatabaseRecords = Object.fromEntries(await Promise.all(domains.map(async key => [key, await domainRecord(tx, key)])));
-        const values = Object.fromEntries(domains.map(key => [key, current[key]?.value])) as DomainValues;
-        const { changes, result } = edit(values, current);
+        const { changes, result } = edit(valuesOf(current), current);
         const written: DatabaseRecords = Object.fromEntries(await Promise.all(domains.filter(key => changes[key] !== undefined).map(async key => {
           const revision = (current[key]?.revision ?? 0) + 1;
-          await putDomain(tx, key, changes[key]!, revision);
+          await putDomain(tx, key, changes[key] ?? null, revision);
           return [key, { key, value: changes[key], revision }];
         })));
-        return { written, result };
+        return { written, result, current };
       });
-      this.remember(written);
+      this.remember(Object.fromEntries(Object.entries({ ...current, ...written }).filter(([, record]) => record)));
       this.writeError = undefined;
       this.notify();
-      this.channel?.postMessage('changed');
+      if (Object.keys(written).length) this.channel?.postMessage('changed');
       return result;
     } catch (error) {
       this.reportError(error);
@@ -146,7 +156,8 @@ export class CampusRepository {
   readPrivate<T>(key: PrivateKey, fallback: T): T {
     if (this.privateDrafts.has(key)) return this.privateDrafts.get(key) as T;
     try {
-      const raw = window.localStorage.getItem(key);
+      const imported = this.get('privateBackupData');
+      const raw = imported && Object.hasOwn(imported, key) ? imported[key] ?? null : window.localStorage.getItem(key);
       return raw === null ? fallback : JSON.parse(raw) ?? fallback;
     } catch {
       return fallback;
@@ -161,6 +172,7 @@ export class CampusRepository {
   private remember(incoming: DatabaseRecords) {
     const newer = Object.entries(incoming).filter(([key, record]) => record.revision > this.revision(key as Domain));
     if (!newer.length) return false;
+    if (newer.some(([key]) => key === 'privateBackupData')) this.privateDrafts.clear();
     this.records = { ...this.records, ...Object.fromEntries(newer) };
     return true;
   }

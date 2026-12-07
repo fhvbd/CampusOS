@@ -210,10 +210,7 @@ const CourseModalContent: React.FC<Omit<CourseModalProps, 'isOpen'>> = ({
                 <button
                   type="button"
                   onClick={async () => {
-                    if (confirm('确定要删除这门课程吗？')) {
-                      try { await onDelete(course.id); } catch { return; }
-                      onClose();
-                    }
+                    try { await onDelete(course.id); } catch { /* 保留弹窗，便于重试。 */ }
                   }}
                   className="px-3.5 py-2 text-xs text-rose-600 hover:bg-rose-500/15 rounded-xl font-bold flex items-center gap-1 cursor-pointer transition-all active:scale-95"
                 >

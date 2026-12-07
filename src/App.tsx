@@ -1,5 +1,5 @@
 import { showDeferredFeatures } from './lib/featureVisibility';
-import { campusDate, utcDate, getSemesterWeek, normalizeCampusDeadline } from './lib/campusClock';
+import { campusDate, getSemesterWeek, normalizeCampusDeadline } from './lib/campusClock';
 import React, { useState, useEffect } from 'react';
 import { 
   TabType, 
@@ -10,7 +10,7 @@ import {
   AppSettings,
   CustomTaskCategory 
 } from './types';
-import { LOCAL_STORAGE_STATUS_EVENT, getLocalStorageStatus, recordBackupDownloadRequest } from './lib/localStorageStatus';
+import { LOCAL_STORAGE_STATUS_EVENT, getLocalStorageStatus } from './lib/localStorageStatus';
 import { CampusAPI, LOCAL_SETTINGS_DEFAULT, LOCAL_USER_DEFAULT } from './services/api';
 import { Header } from './components/Header';
 import { Navigation } from './components/Navigation';
@@ -24,7 +24,7 @@ import { NoticeDetailModal } from './components/NoticeDetailModal';
 import { TaskModal } from './components/TaskModal';
 import { SearchModal } from './components/SearchModal';
 import { CommandPalette } from './components/CommandPalette';
-import { PwaModal } from './components/PwaModal';
+import { PwaModal, PwaUpdateNotice } from './components/PwaModal';
 import { GroupMessageTodoModal } from './components/GroupMessageTodoModal';
 import { FocusModeView } from './components/FocusModeView';
 import { SharedTaskPromptModal } from './components/SharedTaskPromptModal';
@@ -39,11 +39,10 @@ import {
   getGlassPreset,
   applyGlassPresetCssVars,
 } from './lib/accentTheme';
-import { awardTaskXp, revokeTaskXp } from './lib/levelSystem';
-import { generateNextRecurringTask } from './lib/recurringTasks';
+import { BackupDialog } from './components/BackupDialog';
 import { NotificationManager } from './lib/notifications';
 import { MilestoneUnlockToast } from './components/MilestoneUnlockToast';
-import { PomodoroHistoryService } from './services/pomodoroHistory';
+import { PomodoroHistoryService, type FocusSessionIdentity } from './services/pomodoroHistory';
 import {
   evaluateFocusMilestones,
   emitMilestoneUnlockToast,
@@ -81,6 +80,8 @@ export function App() {
 
   // Modals state
   const [selectedCourse, setSelectedCourse] = useState<Course | null>(null);
+  const [deletedCourse, setDeletedCourse] = useState<Awaited<ReturnType<typeof CampusAPI.deleteCourse>> | null>(null);
+  const [backupMode, setBackupMode] = useState<'export' | 'import' | null>(null);
   const [isCourseModalOpen, setIsCourseModalOpen] = useState(false);
 
   const [selectedNotice, setSelectedNotice] = useState<Notice | null>(null);
@@ -95,7 +96,6 @@ export function App() {
   const [isPwaModalOpen, setIsPwaModalOpen] = useState(false);
   const [isFocusMode, setIsFocusMode] = useState(false);
   const [focusingTaskId, setFocusingTaskId] = useState<string | null>(null);
-  const [deferredPrompt, setDeferredPrompt] = useState<any | null>(null);
 
   // Active Tag Filter synced with HomeTab and TaskModal
   const [homeTagFilter, setHomeTagFilter] = useState<string>('all');
@@ -141,16 +141,6 @@ export function App() {
     };
     window.addEventListener(LOCAL_STORAGE_STATUS_EVENT, handleWriteFailure);
     return () => window.removeEventListener(LOCAL_STORAGE_STATUS_EVENT, handleWriteFailure);
-  }, []);
-
-  // Listen for browser PWA beforeinstallprompt event
-  useEffect(() => {
-    const handleBeforeInstall = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e);
-    };
-    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
-    return () => window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
   }, []);
 
   // Initial Load from API / Storage
@@ -207,9 +197,11 @@ export function App() {
   };
 
   const handleDeleteCourse = async (courseId: string) => {
-    await CampusAPI.deleteCourse(courseId);
-
-    showToast('课程已删除');
+    const impact = await CampusAPI.previewCourseDeletion(courseId);
+    const message = `删除课程将解除 ${impact.taskIds.length} 项待办、${impact.categoryIds.length} 个分类的课程关联，并移除 ${Object.keys(impact.overrides).length} 条改期。待办和分类会保留，可撤销删除。`;
+    if (!window.confirm(message)) return;
+    setDeletedCourse(await CampusAPI.deleteCourse(courseId, impact));
+    setIsCourseModalOpen(false);
   };
 
   const handleToggleNoticeStar = async (noticeId: string) => {
@@ -225,103 +217,45 @@ export function App() {
   };
 
   const handleConvertNoticeToTask = async (notice: Notice) => {
-    const title = `【待办】${notice.title.slice(0, 30)}`;
-    const initialCategory = notice.category === 'academic' ? 'homework' : 'campus';
-    const autoTag = detectTaskAutoTag(title, initialCategory);
-
-    const newTask: Task = {
-      id: `t_${Date.now()}`,
-      title,
-      description: `来自通知《${notice.title}》：\n${notice.summary}`,
-      category: autoTag.category || initialCategory,
-      priority: notice.is_urgent ? 'high' : 'medium',
-      deadline: normalizeCampusDeadline(notice.deadline ?? '') ?? campusDate(),
-      is_completed: false,
-      created_at: campusDate(),
-      auto_tag_label: autoTag.label,
-      auto_tag_icon: autoTag.iconName,
-    };
-    await CampusAPI.saveTask(newTask);
-
-    showToast(`已将《${notice.title.slice(0, 15)}...》截止事项加入待办清单！`);
-  };
-
-  const handlePromptInstall = async () => {
-    if (deferredPrompt) {
-      try {
-        deferredPrompt.prompt();
-        const { outcome } = await deferredPrompt.userChoice;
-        if (outcome === 'accepted') {
-          showToast('感谢安装 CampusOS！已添加到系统桌面');
-          setDeferredPrompt(null);
-          setIsPwaModalOpen(false);
-        }
-      } catch (err) {
-        console.error(err);
-      }
+    try {
+      const { task, created } = await CampusAPI.convertNoticeToTask(notice.id);
+      showToast(created ? `已加入待办「${task.title}」` : `已有待办「${task.title}」`, created ? 'success' : 'info');
+    } catch {
+      showToast('通知转待办失败，请重新读取后重试', 'info');
     }
   };
 
   const handleToggleTask = async (taskId: string) => {
-    const previousTask = tasks.find(item => item.id === taskId);
-    const updated = await CampusAPI.toggleTaskCompleted(taskId);
-
-    const t = updated.find(item => item.id === taskId);
-
-    if (t?.is_completed) {
-      const currentXp = user.xp ?? 220;
-      const result = awardTaskXp(currentXp, t);
-      await CampusAPI.updateUserProfile({
-        xp: result.newXp,
-        level: result.newLevel,
-      });
-
-      if (result.leveledUp) {
-        showToast(`🌟 恭喜晋级 Lv.${result.newLevel} 【${result.levelInfo.title}】！获得 +${result.gainedXp} XP 待办成长奖励！`);
-      } else {
-        showToast(`🎉 完成待办！获得 +${result.gainedXp} XP (当前 Lv.${result.newLevel} ${result.levelInfo.progressPercent}%)`);
-      }
-
-      // Check and trigger Milestone Unlock Celebration Toast on task completion
-      const historyRecords = PomodoroHistoryService.getHistory();
-      const newlyUnlocked = await checkAndEmitNewlyUnlockedMilestones(historyRecords);
-      if (newlyUnlocked.length === 0 && (result.leveledUp || t.priority === 'high')) {
-        const milestoneSummary = evaluateFocusMilestones(historyRecords);
-        const targetBadge =
-          milestoneSummary.badges.find(b => b.id === 'deep_work_master' && b.isUnlocked) ||
-          milestoneSummary.badges.find(b => b.isUnlocked);
-        if (targetBadge) {
-          emitMilestoneUnlockToast(targetBadge);
-        }
-      }
-
-      // If task is a recurring task, automatically generate next cycle's occurrence
-      if (t.is_recurring && t.recurrence_pattern && t.recurrence_pattern !== 'none') {
-        const nextRecurringTask = generateNextRecurringTask(t);
-        if (nextRecurringTask) {
-          await CampusAPI.saveTask(nextRecurringTask);
-
-          const freqLabel = t.recurrence_pattern === 'daily' ? '每天' : t.recurrence_pattern === 'weekly' ? '每周' : '每月';
-          setTimeout(() => {
-            showToast(`🔄 ${freqLabel}循环任务打卡成功（已坚持 ${nextRecurringTask.recurrence_streak} 期）！已自动生成下期（${nextRecurringTask.deadline.split(' ')[0]} 截止）`);
-          }, 1200);
-        }
-      }
-    } else if (previousTask?.is_completed && !t?.is_completed) {
-      const currentXp = user.xp ?? 220;
-      const result = revokeTaskXp(currentXp, previousTask);
-      await CampusAPI.updateUserProfile({
-        xp: result.newXp,
-        level: result.levelInfo.level,
-      });
-
+    const task = tasks.find(item => item.id === taskId);
+    if (!task) return;
+    let result;
+    try {
+      result = await CampusAPI.setTaskCompleted(taskId, !task.is_completed, task.completion_revision ?? 0);
+    } catch { return; }
+    if (!result) return;
+    if (!result.award) {
+      showToast('已撤销完成并收回本期积分');
+      return;
     }
+    const { award, next } = result;
+    const progress = award.leveledUp ? `，晋级 Lv.${award.newLevel}` : '';
+    const recurrence = next ? `，下期 ${next.deadline} 截止` : '';
+    showToast(`完成待办，获得 +${award.gainedXp} XP${progress}${recurrence}`);
+    const history = PomodoroHistoryService.getHistory();
+    try {
+      const unlocked = await checkAndEmitNewlyUnlockedMilestones(history);
+      if (!unlocked.length && (award.leveledUp || result.task.priority === 'high')) {
+        const { badges } = evaluateFocusMilestones(history);
+        const badge = badges.find(item => item.id === 'deep_work_master' && item.isUnlocked) ?? badges.find(item => item.isUnlocked);
+        if (badge) emitMilestoneUnlockToast(badge);
+      }
+    } catch { /* 里程碑写入失败，已完成的待办仍有效。 */ }
   };
 
-  const handleSaveTask = async (task: Task, original?: Task, focusMinutes?: number) => {
-    await CampusAPI.saveTask(task, original, focusMinutes);
+  const handleSaveTask = async (task: Task, original?: Task, focusMinutes?: number, session?: FocusSessionIdentity) => {
+    await CampusAPI.saveTask(task, original, focusMinutes, session);
 
-    showToast('待办任务已保存');
+    showToast(focusMinutes ? '专注记录已保存到本机' : '待办已保存到本机');
   };
 
   const handleConfirmImportSharedTask = async (shared: SharedTaskPayload) => {
@@ -374,7 +308,7 @@ export function App() {
   };
 
   const handleAddTaskFromAI = async (title: string, deadline?: string) => {
-    const finalTitle = `【AI定制】${title}`;
+    const finalTitle = title;
     const autoTag = detectTaskAutoTag(finalTitle, 'personal');
 
     const newTask: Task = {
@@ -390,7 +324,7 @@ export function App() {
     };
     await CampusAPI.saveTask(newTask);
 
-    showToast('已由 AI 自动生成并加入待办清单！');
+    showToast('待办已保存到本机');
   };
 
   const handleUpdateUser = async (updatedFields: Partial<UserProfile>, original?: Partial<UserProfile>) => {
@@ -423,40 +357,6 @@ export function App() {
     showToast('已恢复为官方初始演示数据集');
   };
 
-  const handleImportData = async (backupData: any) => {
-    const res = await CampusAPI.importAndMergeData(backupData);
-
-    showToast('本地配置数据已成功解析并合并！');
-    return res;
-  };
-
-  const handleExportBackupDirectly = () => {
-    const backup = {
-      version: '1.0.0',
-      exported_at: new Date().toISOString(),
-      user,
-      settings,
-      courses,
-      tasks,
-      notices,
-      stats: {
-        total_courses: courses.length,
-        total_tasks: tasks.length,
-        total_notices: notices.length,
-      }
-    };
-    const jsonString = JSON.stringify(backup, null, 2);
-    const blob = new Blob([jsonString], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const fileName = `CampusOS_Backup_${user.student_id}_${utcDate(new Date())}.json`;
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName;
-    a.click();
-    URL.revokeObjectURL(url);
-    recordBackupDownloadRequest(backup.exported_at);
-    showToast(`已成功导出 ${courses.length} 门课程、${tasks.length} 项待办至 ${fileName}`);
-  };
 
   const currentAccent = getAccentTheme(settings.accent_color);
   const currentGlassPreset = getGlassPreset(settings.glass_preset);
@@ -491,10 +391,13 @@ export function App() {
   const unreadNoticeCount = notices.filter(n => !n.is_read).length;
   const pendingTaskCount = tasks.filter(t => !t.is_completed).length;
 
-  const handleStartTaskFocus = (task: Task) => {
-    setFocusingTaskId(task.id);
-    setIsFocusMode(true);
-    showToast(`⏱️ 已为待办《${task.title.slice(0, 16)}...》开启专属番茄钟深度专注！`);
+  const handleStartTaskFocus = async (task: Task) => {
+    try {
+      if (!tasks.some(item => item.id === task.id)) await CampusAPI.saveTask(task);
+      setFocusingTaskId(task.id);
+      setIsFocusMode(true);
+      showToast(`已为待办「${task.title}」开启番茄钟`);
+    } catch { /* 保持当前页面，等待用户重试。 */ }
   };
 
   return (
@@ -539,6 +442,8 @@ export function App() {
           });
         }}
       />
+
+      <PwaUpdateNotice />
 
       {/* Main Navigation (Desktop Top Bar & Mobile Bottom) - Collapsed when Focus Mode is Active */}
       {!isFocusMode && (
@@ -674,7 +579,7 @@ export function App() {
             onUpdateUser={handleUpdateUser}
             onUpdateSettings={handleUpdateSettings}
             onResetData={handleResetData}
-            onImportData={handleImportData}
+            onOpenBackup={setBackupMode}
             onOpenPwaModal={() => setIsPwaModalOpen(true)}
             onNavigateTab={setCurrentTab}
           />
@@ -707,7 +612,7 @@ export function App() {
         tasks={tasks}
         isOpen={isTaskModalOpen}
         onClose={() => setIsTaskModalOpen(false)}
-        onSave={(task, duration) => handleSaveTask(task, selectedTask ?? undefined, duration)}
+        onSave={(task, duration, session) => handleSaveTask(task, selectedTask ?? undefined, duration, session)}
         customCategories={customCategories}
         onSaveCustomCategory={handleSaveCustomCategory}
         onDeleteCustomCategory={handleDeleteCustomCategory}
@@ -756,14 +661,8 @@ export function App() {
         onOpenSearch={() => setIsSearchModalOpen(true)}
         onOpenPwaModal={() => setIsPwaModalOpen(true)}
         onReloadLocalData={handleReloadLocalData}
-        onExportBackup={handleExportBackupDirectly}
-        onOpenImport={() => {
-          setCurrentTab('profile');
-          setTimeout(() => {
-            const btn = document.getElementById('profile-import-data-btn');
-            if (btn) btn.click();
-          }, 300);
-        }}
+        onExportBackup={() => setBackupMode('export')}
+        onOpenImport={() => setBackupMode('import')}
         onResetData={handleResetData}
         onTriggerAIPrompt={prompt => {
           setCurrentTab('ai');
@@ -781,16 +680,7 @@ export function App() {
         showToast={showToast}
       />}
 
-      {/* PWA Immersion & Desktop Installation Modal */}
-      <PwaModal
-        isOpen={isPwaModalOpen}
-        onClose={() => setIsPwaModalOpen(false)}
-        user={user}
-        settings={settings}
-        deferredPrompt={deferredPrompt}
-        onPromptInstall={handlePromptInstall}
-        onShowToast={showToast}
-      />
+      <PwaModal isOpen={isPwaModalOpen} onClose={() => setIsPwaModalOpen(false)} />
 
       {/* Shared Task Recipient Prompt Modal */}
       <SharedTaskPromptModal
@@ -814,6 +704,22 @@ export function App() {
           setCurrentTab('profile');
         }}
       />
+
+      {backupMode && <BackupDialog key={backupMode} mode={backupMode} onClose={() => setBackupMode(null)} />}
+
+      {deletedCourse && (
+        <div role="status" className="fixed bottom-24 md:bottom-20 right-4 z-50 flex gap-3 rounded-xl bg-white px-4 py-3 shadow-xl">
+          <span>已删除课程「{deletedCourse.course.course_name}」</span>
+          <button type="button" className="font-bold text-blue-700" onClick={async () => {
+            try {
+              await CampusAPI.restoreCourse(deletedCourse);
+              setDeletedCourse(null);
+              showToast('已恢复课程、改期和原有课程关联');
+            } catch { /* 存储状态提示会显示失败原因。 */ }
+          }}>撤销删除</button>
+          <button type="button" aria-label="关闭删课提示" onClick={() => setDeletedCourse(null)}>关闭</button>
+        </div>
+      )}
 
       {/* Toast Alert Banner (Liquid Glass) */}
       {toastMessage && (

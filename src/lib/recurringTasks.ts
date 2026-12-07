@@ -51,9 +51,10 @@ export function generateNextRecurringTask(completedTask: Task): Task | null {
 
   const nextStreak = (completedTask.recurrence_streak || 0) + 1;
 
+  const { completion_revision, completion_reward_xp, completed_at, source_notice_id, ...template } = completedTask;
   const nextTask: Task = {
-    ...completedTask,
-    id: `t_rec_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+    ...template,
+    id: `t_rec_next_${completedTask.parent_recurring_id || completedTask.id}_${nextStreak}`,
     deadline: nextDeadline,
     is_completed: false,
     completed: false,

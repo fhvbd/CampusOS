@@ -184,7 +184,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       categoryLabel: '核心操作',
       icon: Upload,
       keywords: ['导入', '恢复', 'import', 'restore', 'json', '读取'],
-      description: '解析并合并本地 JSON 备份文件至当前系统',
+      description: '预览旧备份合并或完整备份恢复',
       action: () => {
         onClose();
         onOpenImport();

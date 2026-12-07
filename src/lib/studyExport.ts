@@ -1,18 +1,19 @@
-import { addCampusDays, campusDate, campusDeadlineDate, normalizeCampusDeadline, utcDate } from './campusClock';
+import { addCampusDays, campusDate, campusTime, campusDeadlineDate, normalizeCampusDeadline, utcDate } from './campusClock';
 import { jsPDF } from 'jspdf';
 import { UserProfile, Task } from '../types';
-import { PomodoroHistoryService, PomodoroHistoryRecord, getRecordEfficiencyScore, getEfficiencyRating } from '../services/pomodoroHistory';
+import { PomodoroHistoryService, PomodoroHistoryRecord, getEfficiencyRating } from '../services/pomodoroHistory';
 import { calculateLevelInfo } from './levelSystem';
 
 export interface StudyExportItem {
   id: string;
+  taskId?: string;
   date: string; // YYYY-MM-DD
   time: string; // HH:mm
   subject: string;
   durationMinutes: number;
   xpEarned: number;
   completedTasks: string[];
-  efficiencyScore: number;
+  efficiencyScore?: number;
   ratingLabel: string;
   type: 'pomodoro_session' | 'task_completion';
   notes?: string;
@@ -20,10 +21,11 @@ export interface StudyExportItem {
 
 export interface StudyExportSummary {
   totalFocusMinutes: number;
+  totalFocusSessions: number;
   totalFocusHours: string;
   totalXpGains: number;
   completedTasksCount: number;
-  averageEfficiency: number;
+  averageEfficiency: number | null;
   totalRecordsCount: number;
   dateRangeLabel: string;
 }
@@ -33,101 +35,84 @@ export interface StudyExportSummary {
  */
 export function getAggregatedStudyData(
   tasks: Task[] = [],
-  range: '7days' | '30days' | 'all' = '30days'
+  range: '7days' | '30days' | 'all' = '30days',
+  history: readonly PomodoroHistoryRecord[] = PomodoroHistoryService.getHistory(),
 ): { items: StudyExportItem[]; summary: StudyExportSummary } {
   const today = campusDate();
-  const cutoff = range === '7days' ? addCampusDays(today, -7) : range === '30days' ? addCampusDays(today, -30) : null;
-
-  const rawHistory: PomodoroHistoryRecord[] = PomodoroHistoryService.getHistory();
-  const items: StudyExportItem[] = [];
-
-  // 1. Process Pomodoro focus history sessions
-  for (const rec of rawHistory) {
-    if (cutoff && rec.date < cutoff) continue;
-
-    const effScore = getRecordEfficiencyScore(rec);
-    const rating = getEfficiencyRating(effScore);
-    // Standard XP for a focus session: 50 base + 2 XP per minute + bonus for tasks
-    const xp = Math.round(30 + rec.durationMinutes * 1.5 + (rec.completedTasks?.length || 0) * 20);
-
+  const cutoff = range === '7days' ? addCampusDays(today, -6) : range === '30days' ? addCampusDays(today, -29) : null;
+  const inRange = (date: string) => !cutoff || (date >= cutoff && date <= today);
+  const sessions = history.filter(record => inRange(record.date));
+  const completed = tasks.filter(task => task.is_completed)
+    .map(task => ({ task, date: task.completed_at ? campusDate(new Date(task.completed_at)) :
+      campusDeadlineDate(task.deadline) ?? campusDeadlineDate(task.created_at) ?? today }))
+    .filter(item => inRange(item.date));
+  const items: StudyExportItem[] = sessions.map(record => ({
+    id: record.id,
+    taskId: record.taskId,
+    date: record.date,
+    time: record.time,
+    subject: record.subject,
+    durationMinutes: record.durationMinutes,
+    xpEarned: 0,
+    completedTasks: record.completedTasks,
+    efficiencyScore: record.efficiencyScore,
+    ratingLabel: record.efficiencyScore === undefined ? '未评分' : getEfficiencyRating(record.efficiencyScore).label,
+    type: 'pomodoro_session',
+    notes: record.summaryText || record.aiEncouragement,
+  }));
+  for (const { task, date } of completed) {
     items.push({
-      id: rec.id,
-      date: rec.date,
-      time: rec.time || '12:00',
-      subject: rec.subject || '自习深度专注',
-      durationMinutes: rec.durationMinutes || 25,
-      xpEarned: xp,
-      completedTasks: rec.completedTasks || [],
-      efficiencyScore: effScore,
-      ratingLabel: rating.label,
-      type: 'pomodoro_session',
-      notes: rec.summaryText || rec.aiEncouragement || '',
+      id: `task_${task.id}`,
+      taskId: task.id,
+      date,
+      time: task.completed_at ? campusTime(new Date(task.completed_at)) : normalizeCampusDeadline(task.deadline)?.slice(11, 16) || '',
+      subject: task.title,
+      durationMinutes: 0,
+      xpEarned: task.completion_reward_xp ?? 0,
+      completedTasks: [task.title],
+      ratingLabel: '待办完成',
+      type: 'task_completion',
+      notes: task.notes,
     });
   }
-
-  // 2. Process completed tasks that may not have pomodoro sessions
-  for (const task of tasks) {
-    if (!task.is_completed) continue;
-    const taskDateStr = campusDeadlineDate(task.deadline) ?? campusDeadlineDate(task.created_at) ?? today;
-    if (cutoff && taskDateStr < cutoff) continue;
-
-    // Check if task is already mentioned in pomodoro completedTasks to avoid double-counting
-    const alreadyIncluded = items.some(it => 
-      it.completedTasks.some(ct => ct.includes(task.title.slice(0, 12)))
-    );
-
-    if (!alreadyIncluded) {
-      const taskXp = task.priority === 'high' ? 80 : task.priority === 'medium' ? 60 : 40;
-      const estimatedMins = (task.estimated_hours || 1) * 45;
-
-      items.push({
-        id: `task_${task.id}`,
-        date: taskDateStr,
-        time: normalizeCampusDeadline(task.deadline)?.slice(11, 16) || '23:59',
-        subject: task.course_name ? `[${task.course_name}] ${task.title}` : task.title,
-        durationMinutes: estimatedMins,
-        xpEarned: taskXp,
-        completedTasks: [task.title],
-        efficiencyScore: task.priority === 'high' ? 92 : 86,
-        ratingLabel: task.priority === 'high' ? '极佳攻坚 (Peak)' : '沉浸完成 (Good)',
-        type: 'task_completion',
-        notes: task.notes || '独立攻坚完成待办',
-      });
-    }
-  }
-
-  // Sort descending by date and time
-  items.sort((a, b) => {
-    const cmp = b.date.localeCompare(a.date);
-    if (cmp !== 0) return cmp;
-    return b.time.localeCompare(a.time);
-  });
-
-  // Calculate summary stats
-  const totalFocusMinutes = items.reduce((sum, it) => sum + it.durationMinutes, 0);
-  const totalXpGains = items.reduce((sum, it) => sum + it.xpEarned, 0);
-  
-  const allCompletedTaskTitles = new Set<string>();
-  items.forEach(it => {
-    it.completedTasks.forEach(t => allCompletedTaskTitles.add(t));
-  });
-  const completedTasksCount = Math.max(allCompletedTaskTitles.size, items.filter(i => i.completedTasks.length > 0).length);
-
-  const avgEff = items.length > 0 
-    ? Math.round(items.reduce((sum, it) => sum + it.efficiencyScore, 0) / items.length)
-    : 85;
-
-  const summary: StudyExportSummary = {
+  items.sort((a, b) => b.date.localeCompare(a.date) || b.time.localeCompare(a.time));
+  const totalFocusMinutes = sessions.reduce((total, record) => total + record.durationMinutes, 0);
+  const scores = sessions.flatMap(record => record.efficiencyScore === undefined ? [] : [record.efficiencyScore]);
+  return { items, summary: {
     totalFocusMinutes,
+    totalFocusSessions: sessions.length,
     totalFocusHours: (totalFocusMinutes / 60).toFixed(1),
-    totalXpGains,
-    completedTasksCount,
-    averageEfficiency: avgEff,
+    totalXpGains: completed.reduce((total, { task }) => total + (task.completion_reward_xp ?? 0), 0),
+    completedTasksCount: completed.length,
+    averageEfficiency: scores.length ? Math.round(scores.reduce((total, score) => total + score, 0) / scores.length) : null,
     totalRecordsCount: items.length,
-    dateRangeLabel: range === '7days' ? '最近 7 天' : range === '30days' ? '最近 30 天' : '本学期全部记录',
-  };
+    dateRangeLabel: range === '7days' ? '最近 7 天' : range === '30days' ? '最近 30 天' : '全部记录',
+  } };
+}
 
-  return { items, summary };
+export function formatStudyMarkdown(items: StudyExportItem[], summary: StudyExportSummary) {
+  const cell = (value: string) => value.replaceAll('\\', '\\\\').replaceAll('|', '\\|').replace(/[\r\n]+/g, ' ');
+  return [
+    '# CampusOS 学业专注与待办报告',
+    '',
+    `- 统计区间：${summary.dateRangeLabel}`,
+    `- 累计专注：${summary.totalFocusMinutes} 分钟 · ${summary.totalFocusSessions} 次`,
+    `- 完成待办：${summary.completedTasksCount} 项 · ${summary.totalXpGains} XP`,
+    '',
+    '| 日期 | 时间 | 类型 | 主题 | 待办 ID | 专注分钟 |',
+    '| --- | --- | --- | --- | --- | ---: |',
+    ...items.map(item => `| ${item.date} | ${item.time} | ${item.type === 'pomodoro_session' ? '专注' : '完成待办'} | ${cell(item.subject)} | ${cell(item.taskId ?? '')} | ${item.durationMinutes} |`),
+    '',
+  ].join('\n');
+}
+
+export function exportStudyDataToMarkdown(items: StudyExportItem[], summary: StudyExportSummary) {
+  const url = URL.createObjectURL(new Blob([formatStudyMarkdown(items, summary)], { type: 'text/markdown;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `CampusOS_Study_Report_${campusDate()}.md`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /**
@@ -178,7 +163,7 @@ export function exportStudyDataToCsv(
   const summaryBlock = [
     `# CampusOS 智能校园操作系统 - 学业自习专注与待办完成度归档`,
     `# 导出学生: ${user?.username || '学生'} (学号: ${user?.student_id || '-'}) | 统计区间: ${summary.dateRangeLabel}`,
-    `# 累计专注时长: ${summary.totalFocusMinutes} 分钟 (${summary.totalFocusHours} 小时) | 累计XP: +${summary.totalXpGains} XP | 攻坚待办: ${summary.completedTasksCount} 项 | 平均心流评分: ${summary.averageEfficiency} 分`,
+    `# 累计专注 ${summary.totalFocusMinutes} 分钟 / ${summary.totalFocusSessions} 次 | 累计XP +${summary.totalXpGains} | 完成待办 ${summary.completedTasksCount} 项 | 平均评分 ${summary.averageEfficiency ?? '无记录'}`,
     `# 导出时间: ${new Date().toISOString()}`,
     ''
   ].join('\r\n');
@@ -284,11 +269,11 @@ export async function exportStudyDataToPdf(
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  const levelInfo = calculateLevelInfo(user?.xp ?? 220);
+  const levelInfo = calculateLevelInfo(user?.xp ?? 0);
   const studentMeta = [
-    { label: '学生姓名', value: user?.username || '演示同学' },
-    { label: '学号', value: user?.student_id || '2024010888' },
-    { label: '专业班级', value: `${user?.major || '计算机科学与技术'} · ${user?.class_name || '2401班'}` },
+    { label: '学生姓名', value: user?.username || '本机用户' },
+    { label: '学号', value: user?.student_id || '—' },
+    { label: '专业班级', value: [user?.major, user?.class_name].filter(Boolean).join(' · ') || '—' },
     { label: '当前等级', value: `Lv.${levelInfo.level} ${levelInfo.title}` },
     { label: '统计区间', value: summary.dateRangeLabel }
   ];
@@ -308,10 +293,10 @@ export async function exportStudyDataToPdf(
 
   // 4. Summary KPI 4-Cubes Block
   const kpiItems = [
-    { label: '累计自习专注时长', value: `${summary.totalFocusMinutes} 分钟`, sub: `约合 ${summary.totalFocusHours} 深度学时`, color: '#2563eb', bg: '#eff6ff' },
+    { label: '累计自习专注时长', value: `${summary.totalFocusMinutes} 分钟`, sub: `共 ${summary.totalFocusSessions} 次专注`, color: '#2563eb', bg: '#eff6ff' },
     { label: '累计获得学业 XP', value: `+${summary.totalXpGains} XP`, sub: `已达到 Lv.${levelInfo.level} 晋升要求`, color: '#d97706', bg: '#fffbeb' },
     { label: '攻坚完成待办项', value: `${summary.completedTasksCount} 项`, sub: '全科目课业及个人自律', color: '#059669', bg: '#ecfdf5' },
-    { label: '平均心流效率得分', value: `${summary.averageEfficiency} 分`, sub: summary.averageEfficiency >= 88 ? '高能专注沉浸 (Optimal)' : '良好自习状态 (Good)', color: '#7c3aed', bg: '#f5f3ff' }
+    { label: '平均心流效率得分', value: summary.averageEfficiency === null ? '无记录' : `${summary.averageEfficiency} 分`, sub: '按已评分的专注记录统计', color: '#7c3aed', bg: '#f5f3ff' }
   ];
 
   const kpiBoxWidth = (width - 120 - 3 * 24) / 4;
@@ -386,108 +371,102 @@ export async function exportStudyDataToPdf(
   ctx.fillText('完成待办项', 1100, tableTop + 34);
   ctx.fillText('效率评分', 1390, tableTop + 34);
 
-  // Render Rows (up to top 24 records that fit on standard page)
-  const displayItems = items.slice(0, 23);
+  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+  pdf.setProperties({ title: 'CampusOS Study Report', subject: `Focus: ${summary.totalFocusMinutes} min / ${summary.totalFocusSessions} sessions` });
   const rowHeight = 60;
-  displayItems.forEach((item, rIdx) => {
-    const y = tableTop + 55 + rIdx * rowHeight;
-
-    // Zebra striping
-    if (rIdx % 2 === 1) {
-      ctx.fillStyle = '#f8fafc';
-      ctx.fillRect(62, y, width - 124, rowHeight);
+  const pageSize = 23;
+  const pageCount = Math.max(1, Math.ceil(items.length / pageSize));
+  const bodyStart = tableTop + 55;
+  const blankBody = pageCount > 1 ? ctx.getImageData(0, bodyStart, width, height - bodyStart) : undefined;
+  for (let pageIndex = 0; pageIndex < pageCount; pageIndex++) {
+    if (pageIndex && blankBody) {
+      ctx.putImageData(blankBody, 0, bodyStart);
+      pdf.addPage();
     }
+    ctx.textAlign = 'left';
+    const displayItems = items.slice(pageIndex * pageSize, (pageIndex + 1) * pageSize);
+    displayItems.forEach((item, rIdx) => {
+      const y = tableTop + 55 + rIdx * rowHeight;
 
-    // Row bottom separator line
-    ctx.strokeStyle = '#f1f5f9';
+      // 交替行底色。
+      if (rIdx % 2 === 1) {
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(62, y, width - 124, rowHeight);
+      }
+
+      // 行分隔线。
+      ctx.strokeStyle = '#f1f5f9';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(80, y + rowHeight);
+      ctx.lineTo(width - 80, y + rowHeight);
+      ctx.stroke();
+
+      // 日期和时间。
+      ctx.fillStyle = '#1e293b';
+      ctx.font = 'bold 15px "PingFang SC", "Microsoft YaHei", sans-serif';
+      ctx.fillText(item.date, 90, y + 36);
+
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '500 13px "PingFang SC", "Microsoft YaHei", sans-serif';
+      ctx.fillText(item.time, 195, y + 36);
+
+      // 专注主题及关联待办。
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 15px "PingFang SC", "Microsoft YaHei", sans-serif';
+      const cleanSub = item.subject.length > 26 ? item.subject.slice(0, 25) + '...' : item.subject;
+      ctx.fillText(cleanSub, 300, y + (item.taskId ? 26 : 36));
+      if (item.taskId) {
+        ctx.fillStyle = '#64748b';
+        ctx.font = '12px monospace';
+        ctx.fillText(item.taskId, 300, y + 44, 510);
+      }
+
+      // 专注分钟。
+      ctx.fillStyle = '#2563eb';
+      ctx.font = 'bold 15px "PingFang SC", "Microsoft YaHei", sans-serif';
+      ctx.fillText(`${item.durationMinutes} min`, 840, y + 36);
+
+      // 已记录的积分。
+      ctx.fillStyle = '#d97706';
+      ctx.font = 'bold 15px "PingFang SC", "Microsoft YaHei", sans-serif';
+      ctx.fillText(`+${item.xpEarned} XP`, 960, y + 36);
+
+      // 完成的待办摘要。
+      ctx.fillStyle = '#475569';
+      ctx.font = '500 14px "PingFang SC", "Microsoft YaHei", sans-serif';
+      const taskSummary = item.completedTasks.length > 0
+        ? (item.completedTasks[0].length > 15 ? item.completedTasks[0].slice(0, 14) + '...' : item.completedTasks[0])
+        : '-';
+      ctx.fillText(taskSummary, 1100, y + 36);
+
+      // 专注评分。
+      const effX = 1390;
+      const isPeak = (item.efficiencyScore ?? 0) >= 90;
+      ctx.fillStyle = isPeak ? '#ecfdf5' : '#f5f3ff';
+      ctx.beginPath();
+      ctx.roundRect(effX, y + 16, 95, 28, 8);
+      ctx.fill();
+
+      ctx.fillStyle = isPeak ? '#059669' : '#7c3aed';
+      ctx.font = 'bold 14px "PingFang SC", "Microsoft YaHei", sans-serif';
+      ctx.fillText(item.efficiencyScore === undefined ? '—' : `${item.efficiencyScore} 分`, effX + 22, y + 36);
+    });
+
+    const footerY = height - 80;
+    ctx.strokeStyle = '#e2e8f0';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(80, y + rowHeight);
-    ctx.lineTo(width - 80, y + rowHeight);
+    ctx.moveTo(60, footerY);
+    ctx.lineTo(width - 60, footerY);
     ctx.stroke();
-
-    // Col 1: Date & Time
-    ctx.fillStyle = '#1e293b';
-    ctx.font = 'bold 15px "PingFang SC", "Microsoft YaHei", sans-serif';
-    ctx.fillText(item.date, 90, y + 36);
-
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '500 13px "PingFang SC", "Microsoft YaHei", sans-serif';
-    ctx.fillText(item.time, 195, y + 36);
-
-    // Col 2: Subject / Task (truncated safely)
-    ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 15px "PingFang SC", "Microsoft YaHei", sans-serif';
-    const cleanSub = item.subject.length > 26 ? item.subject.slice(0, 25) + '...' : item.subject;
-    ctx.fillText(cleanSub, 300, y + 36);
-
-    // Col 3: Duration
-    ctx.fillStyle = '#2563eb';
-    ctx.font = 'bold 15px "PingFang SC", "Microsoft YaHei", sans-serif';
-    ctx.fillText(`${item.durationMinutes} min`, 840, y + 36);
-
-    // Col 4: XP
-    ctx.fillStyle = '#d97706';
-    ctx.font = 'bold 15px "PingFang SC", "Microsoft YaHei", sans-serif';
-    ctx.fillText(`+${item.xpEarned} XP`, 960, y + 36);
-
-    // Col 5: Completed Tasks (truncated)
-    ctx.fillStyle = '#475569';
+    ctx.fillStyle = '#64748b';
     ctx.font = '500 14px "PingFang SC", "Microsoft YaHei", sans-serif';
-    const taskSummary = item.completedTasks.length > 0
-      ? (item.completedTasks[0].length > 15 ? item.completedTasks[0].slice(0, 14) + '...' : item.completedTasks[0])
-      : '-';
-    ctx.fillText(taskSummary, 1100, y + 36);
-
-    // Col 6: Efficiency Pill
-    const effX = 1390;
-    const isPeak = item.efficiencyScore >= 90;
-    ctx.fillStyle = isPeak ? '#ecfdf5' : '#f5f3ff';
-    ctx.beginPath();
-    ctx.roundRect(effX, y + 16, 95, 28, 8);
-    ctx.fill();
-
-    ctx.fillStyle = isPeak ? '#059669' : '#7c3aed';
-    ctx.font = 'bold 14px "PingFang SC", "Microsoft YaHei", sans-serif';
-    ctx.fillText(`${item.efficiencyScore} 分`, effX + 22, y + 36);
-  });
-
-  // If there are more items, show hint
-  if (items.length > displayItems.length) {
-    const hintY = tableTop + 55 + displayItems.length * rowHeight + 25;
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = 'italic 14px "PingFang SC", "Microsoft YaHei", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(`注：报告展示前 ${displayItems.length} 项典型记录。全部 ${items.length} 项详尽数据可通过 CSV 导出完整查阅。`, width / 2, hintY);
-    ctx.textAlign = 'left';
+    ctx.fillText('CampusOS 本机学业专注报告', 60, footerY + 36);
+    ctx.textAlign = 'right';
+    ctx.fillText(`第 ${pageIndex + 1} / ${pageCount} 页`, width - 60, footerY + 36);
+    pdf.addImage(canvas.toDataURL('image/png'), 'PNG', 0, 0, 210, 297);
   }
-
-  // 6. Footer & Certification Stamp
-  const footerY = height - 80;
-  ctx.strokeStyle = '#e2e8f0';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(60, footerY);
-  ctx.lineTo(width - 60, footerY);
-  ctx.stroke();
-
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = '500 14px "PingFang SC", "Microsoft YaHei", sans-serif';
-  ctx.fillText('CampusOS 智能校园操作系统 · 学业自律与专注成长数字化凭证 (Official Student Productivity Record)', 60, footerY + 36);
-
-  ctx.textAlign = 'right';
-  ctx.fillText('Page 1 of 1 · Verified by CampusOS Local Engine', width - 60, footerY + 36);
-
-  // Convert canvas to image and build PDF
-  const imgData = canvas.toDataURL('image/png', 0.95);
-  const pdf = new jsPDF({
-    orientation: 'portrait',
-    unit: 'mm',
-    format: 'a4',
-  });
-
-  // A4 dimensions: 210 x 297 mm
-  pdf.addImage(imgData, 'PNG', 0, 0, 210, 297);
 
   const dateStr = utcDate(new Date()).replace(/-/g, '');
   pdf.save(`${filenamePrefix}_${dateStr}.pdf`);
