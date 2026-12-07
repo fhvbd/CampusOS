@@ -1,3 +1,4 @@
+import { repository } from '../storage/repository';
 import React, { useState, useEffect, useRef } from 'react';
 import { 
   Play, 
@@ -35,7 +36,7 @@ interface TaskFocusTimerCardProps {
   taskPriority?: TaskPriority;
   courseName?: string;
   subtasksCount?: number;
-  onCompleteSession: (durationMinutes: number) => void;
+  onCompleteSession: (durationMinutes: number) => void | Promise<void>;
   onExpandToFullScreen?: () => void;
   focusReminderEnabled?: boolean;
   onToggleFocusReminder?: (enabled: boolean) => void;
@@ -64,7 +65,6 @@ const CARD_SOUNDSCAPE_PRESETS: {
 const DEFAULT_REMINDER_THRESHOLD_SECONDS = 50 * 60; // 50 consecutive minutes
 const BREAK_DURATION_SECONDS = 5 * 60; // 5-minute break
 const SNOOZE_DURATION_SECONDS = 10 * 60; // 10-minute snooze
-const REMINDER_PREF_STORAGE_KEY = 'campus_os_focus_reminder_enabled';
 
 export const TaskFocusTimerCard: React.FC<TaskFocusTimerCardProps> = ({
   task,
@@ -98,12 +98,7 @@ export const TaskFocusTimerCard: React.FC<TaskFocusTimerCardProps> = ({
   const [internalReminderEnabled, setInternalReminderEnabled] = useState<boolean>(() => {
     if (typeof externalReminderEnabled === 'boolean') return externalReminderEnabled;
     if (typeof task?.focus_reminder_enabled === 'boolean') return task.focus_reminder_enabled;
-    try {
-      const saved = localStorage.getItem(REMINDER_PREF_STORAGE_KEY);
-      return saved !== null ? saved === 'true' : true;
-    } catch {
-      return true;
-    }
+    return repository.get('focusReminder') ?? true;
   });
 
   const isReminderEnabled =
@@ -242,6 +237,21 @@ export const TaskFocusTimerCard: React.FC<TaskFocusTimerCardProps> = ({
     };
   }, []);
 
+  const [pendingMinutes, setPendingMinutes] = useState<number | null>(null);
+  const savingSession = useRef(false);
+  const saveCompletedSession = React.useCallback(async (minutes: number) => {
+    if (savingSession.current) return;
+    savingSession.current = true;
+    try {
+      await onCompleteSession(minutes);
+      setPendingMinutes(null);
+    } catch {
+      setPendingMinutes(minutes);
+    } finally {
+      savingSession.current = false;
+    }
+  }, [onCompleteSession]);
+
   // Main countdown tick interval + Consecutive 50-minute focus tracker
   useEffect(() => {
     if (isRunning) {
@@ -264,19 +274,17 @@ export const TaskFocusTimerCard: React.FC<TaskFocusTimerCardProps> = ({
           return;
         }
 
-        setSecondsRemaining(prev => {
-          if (prev <= 1) {
-            if (timerRef.current) clearInterval(timerRef.current);
-            setIsRunning(false);
-            setHasStarted(false);
-            GlobalSoundscapeEngine.stop();
-            playCompletionChime();
-            const sessionMins = Math.max(1, Math.round(totalSecondsRef.current / 60));
-            onCompleteSession(sessionMins);
-            return 0;
-          }
-          return prev - 1;
-        });
+        if (secondsRemaining <= 1) {
+          if (timerRef.current) clearInterval(timerRef.current);
+          setIsRunning(false);
+          setHasStarted(false);
+          GlobalSoundscapeEngine.stop();
+          playCompletionChime();
+          setSecondsRemaining(0);
+          void saveCompletedSession(Math.max(1, Math.round(totalSecondsRef.current / 60)));
+          return;
+        }
+        setSecondsRemaining(previous => previous - 1);
       }, 1000);
     } else if (timerRef.current) {
       clearInterval(timerRef.current);
@@ -285,7 +293,7 @@ export const TaskFocusTimerCard: React.FC<TaskFocusTimerCardProps> = ({
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
     };
-  }, [isRunning, onCompleteSession, secondsRemaining]);
+  }, [isRunning, saveCompletedSession, secondsRemaining]);
 
   // 5-Minute Break Countdown Tick Interval
   useEffect(() => {
@@ -316,20 +324,12 @@ export const TaskFocusTimerCard: React.FC<TaskFocusTimerCardProps> = ({
     };
   }, [isBreakRunning]);
 
-  const handleToggleReminderSetting = () => {
+  const handleToggleReminderSetting = async () => {
     const next = !isReminderEnabled;
+    try { await repository.set('focusReminder', next); } catch { return; }
     setInternalReminderEnabled(next);
-    try {
-      localStorage.setItem(REMINDER_PREF_STORAGE_KEY, String(next));
-    } catch {
-      // Ignore storage errors
-    }
-    if (onToggleFocusReminder) {
-      onToggleFocusReminder(next);
-    }
-    if (!next) {
-      setIsBreakAlertOpen(false);
-    }
+    onToggleFocusReminder?.(next);
+    if (!next) setIsBreakAlertOpen(false);
   };
 
   // Fetch or refresh Gemini Proactive Break Suggestion based on current task complexity
@@ -481,8 +481,9 @@ export const TaskFocusTimerCard: React.FC<TaskFocusTimerCardProps> = ({
     GlobalSoundscapeEngine.stop();
     playCompletionChime();
     const elapsedSeconds = totalSecondsRef.current - secondsRemaining;
+    if (elapsedSeconds <= 0) return;
     const elapsedMinutes = Math.max(1, Math.round(elapsedSeconds / 60));
-    onCompleteSession(elapsedMinutes);
+    void saveCompletedSession(elapsedMinutes);
   };
 
   const handleSelectSoundscape = (presetId: SoundscapeOption) => {
@@ -549,6 +550,10 @@ export const TaskFocusTimerCard: React.FC<TaskFocusTimerCardProps> = ({
 
   return (
     <div className="rounded-2xl p-4 bg-linear-to-br from-indigo-50/70 via-white/80 to-blue-50/60 dark:from-slate-900/80 dark:via-slate-800/80 dark:to-indigo-950/40 border border-indigo-100/80 dark:border-indigo-900/50 shadow-sm backdrop-blur-md transition-all">
+      {pendingMinutes !== null && <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+        这次专注尚未保存。{' '}
+        <button type="button" className="underline" onClick={() => void saveCompletedSession(pendingMinutes)}>重试保存</button>
+      </p>}
       {/* Header Bar */}
       <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-indigo-100/60 dark:border-indigo-900/40">
         <div className="flex items-center gap-2">

@@ -1,3 +1,6 @@
+import { repository } from '../storage/repository';
+import { useFocusHistory, useRepositoryValue } from '../storage/useRepositoryValue';
+import { summarizeFocusDay } from '../storage/focusStatistics';
 import { showDeferredFeatures } from '../lib/featureVisibility';
 import { campusDate } from '../lib/campusClock';
 import React, { useState, useMemo, useEffect } from 'react';
@@ -210,57 +213,16 @@ export const FocusModeView: React.FC<FocusModeViewProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isShortcutsOverlayOpen, isFiftyMinBreakModalOpen, isStretchToastOpen, onExitFocusMode]);
 
-  // Calming Focus Ambience Background State (Nature Blur / Minimal Gradient)
-  const [ambienceTheme, setAmbienceTheme] = useState<FocusAmbienceTheme>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY_FOCUS_AMBIENCE);
-      if (saved) return saved as FocusAmbienceTheme;
-    } catch (e) {}
-    return 'default';
-  });
-
-  const ambienceConfig = useMemo(() => {
-    return getFocusAmbienceConfig(ambienceTheme);
-  }, [ambienceTheme]);
-
+  const ambienceTheme = useRepositoryValue('focusAmbience', 'default');
+  const ambienceConfig = useMemo(() => getFocusAmbienceConfig(ambienceTheme), [ambienceTheme]);
   const handleSelectAmbience = (theme: FocusAmbienceTheme) => {
-    setAmbienceTheme(theme);
-    try {
-      localStorage.setItem(STORAGE_KEY_FOCUS_AMBIENCE, theme);
-    } catch (e) {}
+    void repository.set('focusAmbience', theme).catch(() => undefined);
   };
 
-  // Focus Session Efficiency State (Planned vs Focused Time)
-  const [plannedSessionMinutes, setPlannedSessionMinutes] = useState<number>(25);
-  const [focusedMinutes, setFocusedMinutes] = useState<number>(() => {
-    try {
-      const raw = localStorage.getItem('campus_os_pomodoro_stats_v2');
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed.totalFocusMinutes > 0) {
-          // Provide realistic active focus time
-          return Math.min(25, (parsed.totalFocusMinutes % 25) || 18);
-        }
-      }
-    } catch (e) {}
-    return 18;
-  });
-
-  // Today's total accumulated focus minutes across all sessions
-  const todayTotalFocusMinutes = useMemo(() => {
-    const todayStr = campusDate();
-    let mins = 0;
-    try {
-      const raw = localStorage.getItem('campus_os_pomodoro_stats_v2');
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed.date === todayStr && typeof parsed.totalFocusMinutes === 'number') {
-          mins = parsed.totalFocusMinutes;
-        }
-      }
-    } catch (e) {}
-    return mins > 0 ? mins : 75;
-  }, [historyRefreshTrigger]);
+  const [plannedSessionMinutes, setPlannedSessionMinutes] = useState(25);
+  const [focusedMinutes, setFocusedMinutes] = useState(0);
+  const history = useFocusHistory();
+  const todayTotalFocusMinutes = summarizeFocusDay(history, campusDate()).totalMinutes;
 
   // Calculate efficiency percentage
   const efficiencyRate = useMemo(() => {

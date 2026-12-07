@@ -11,9 +11,12 @@ import {
 } from '../types';
 import { INITIAL_USER, INITIAL_COURSES, INITIAL_NOTICES, INITIAL_TASKS, INITIAL_SETTINGS, INITIAL_CUSTOM_CATEGORIES } from '../mockData';
 
-import { normalizeCampusDeadline } from '../lib/campusClock';
+import { campusDate, normalizeCampusDeadline } from '../lib/campusClock';
 
-import { reportLocalWrite } from '../lib/localStorageStatus';
+import { repository, RepositoryConflictError } from '../storage/repository';
+import { summarizeFocusDay } from '../storage/focusStatistics';
+import { createTaskFocusRecord } from './pomodoroHistory';
+import { checkAndEmitNewlyUnlockedMilestones } from '../lib/focusMilestones';
 
 export const LOCAL_USER_DEFAULT: UserProfile = {
   student_id: '', username: '本机用户', university: '', college: '', major: '', grade: '', class_name: '',
@@ -25,300 +28,126 @@ export const LOCAL_SETTINGS_DEFAULT: AppSettings = {
   ...INITIAL_SETTINGS, current_week: 0, semester_name: '', semester_start_date: '', auto_sync_cas: false,
 };
 
-const STORAGE_KEYS = {
-  USER: 'campus_os_user_v1',
-  COURSES: 'campus_os_courses_v1',
-  NOTICES: 'campus_os_notices_v1',
-  TASKS: 'campus_os_tasks_v1',
-  SETTINGS: 'campus_os_settings_v1',
-  CHAT: 'campus_os_chat_v1',
-  CUSTOM_CATEGORIES: 'campus_os_custom_categories_v1',
-  LEADERBOARD: 'campus_os_focus_leaderboard_v1',
-};
-
-// Safe LocalStorage helpers
-function loadStorage<T>(key: string, fallback: T): T {
-  try {
-    const item = localStorage.getItem(key);
-    return item === null ? fallback : JSON.parse(item) ?? fallback;
-  } catch (e) {
-    console.warn(`[CampusOS] Error loading ${key} from storage:`, e);
-    return fallback;
-  }
+function replaceItem<T extends { id: string }>(items: T[], item: T, prepend = false, original?: T) {
+  const current = items.find(entry => entry.id === item.id);
+  if (original && JSON.stringify(current) !== JSON.stringify(original)) throw new RepositoryConflictError();
+  if (current) return items.map(entry => entry.id === item.id ? { ...entry, ...item } : entry);
+  return prepend ? [item, ...items] : [...items, item];
 }
 
-function saveStorage<T>(key: string, value: T): void {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch (error) {
-    reportLocalWrite(false);
-    throw error;
+const CORE_DOMAINS = ['user', 'settings', 'courses', 'tasks', 'notices'] as const;
+
+type BusinessBackup = Partial<{
+  user: UserProfile;
+  settings: AppSettings;
+  courses: Course[];
+  tasks: Task[];
+  notices: Notice[];
+}>;
+
+function mergeItems<T extends { id: string }>(current: T[], incoming: T[] | undefined) {
+  const items = new Map(current.map(item => [item.id, item]));
+  let added = 0;
+  let updated = 0;
+  if (Array.isArray(incoming)) {
+    for (const item of incoming) {
+      if (!item?.id) continue;
+      if (items.has(item.id)) updated++;
+      else added++;
+      items.set(item.id, { ...items.get(item.id), ...item });
+    }
   }
-  reportLocalWrite(true);
+  return { items: [...items.values()], added, updated };
+}
+
+function normalizeTask(task: Task): Task {
+  const { completed, is_completed, ...fields } = task;
+  const deadline = task.deadline && normalizeCampusDeadline(task.deadline);
+  return { ...fields, deadline: deadline || task.deadline, is_completed: is_completed ?? completed ?? false };
 }
 
 export const CampusAPI = {
-  // User Profile
-  getUserProfile: async (): Promise<UserProfile> => {
-    return loadStorage<UserProfile>(STORAGE_KEYS.USER, LOCAL_USER_DEFAULT);
-  },
+  getUserProfile: async () => ({ ...LOCAL_USER_DEFAULT, ...repository.get('user') }),
+  updateUserProfile: (profile: Partial<UserProfile>, original?: Partial<UserProfile>) =>
+    repository.update('user', current => {
+      const saved = { ...LOCAL_USER_DEFAULT, ...current };
+      if (original && (Object.keys(original) as (keyof UserProfile)[]).some(key => saved[key] !== original[key])) {
+        throw new RepositoryConflictError();
+      }
+      return { ...saved, ...profile };
+    }),
 
-  updateUserProfile: async (profile: Partial<UserProfile>): Promise<UserProfile> => {
-    const current = loadStorage<UserProfile>(STORAGE_KEYS.USER, LOCAL_USER_DEFAULT);
-    const updated = { ...current, ...profile };
-    saveStorage(STORAGE_KEYS.USER, updated);
-    return updated;
-  },
+  getCourses: async () => repository.get('courses') ?? [],
+  saveCourse: (course: Course, original?: Course) =>
+    repository.update('courses', current => replaceItem(current ?? [], course, false, original)),
+  deleteCourse: (id: string) => repository.update('courses', current => (current ?? []).filter(course => course.id !== id)),
 
-  // Courses
-  getCourses: async (): Promise<Course[]> => {
-    return loadStorage<Course[]>(STORAGE_KEYS.COURSES, []);
-  },
+  getNotices: async () => repository.get('notices') ?? [],
+  toggleNoticeRead: (id: string) => repository.update('notices', current =>
+    (current ?? []).map(notice => notice.id === id ? { ...notice, is_read: !notice.is_read } : notice)),
+  toggleNoticeStar: (id: string) => repository.update('notices', current =>
+    (current ?? []).map(notice => notice.id === id ? { ...notice, is_starred: !notice.is_starred } : notice)),
 
-  saveCourse: async (course: Course): Promise<Course[]> => {
-    const courses = loadStorage<Course[]>(STORAGE_KEYS.COURSES, []);
-    const index = courses.findIndex(c => c.id === course.id);
-    let updated: Course[];
-    if (index >= 0) {
-      updated = [...courses];
-      updated[index] = course;
-    } else {
-      updated = [...courses, course];
-    }
-    saveStorage(STORAGE_KEYS.COURSES, updated);
-    return updated;
+  getTasks: async () => repository.get('tasks') ?? [],
+  saveTask: async (task: Task, original?: Task, focusMinutes?: number) => {
+    const domains = focusMinutes ? ['tasks', 'focusHistory'] as const : ['tasks'] as const;
+    const focusRecord = focusMinutes ? createTaskFocusRecord(task.id, task.title, focusMinutes) : undefined;
+    const result = await repository.transact(domains, current => {
+      const tasks = replaceItem(current.tasks ?? [], normalizeTask(task), true, original);
+      const focusHistory = focusRecord ? [focusRecord, ...(current.focusHistory ?? [])] : undefined;
+      return { changes: { tasks, focusHistory }, result: { tasks, focusHistory } };
+    });
+    if (result.focusHistory) void checkAndEmitNewlyUnlockedMilestones(result.focusHistory).catch(() => undefined);
+    return result.tasks;
   },
-
-  deleteCourse: async (id: string): Promise<Course[]> => {
-    const courses = loadStorage<Course[]>(STORAGE_KEYS.COURSES, []);
-    const updated = courses.filter(c => c.id !== id);
-    saveStorage(STORAGE_KEYS.COURSES, updated);
-    return updated;
-  },
-
-  // Notices
-  getNotices: async (): Promise<Notice[]> => {
-    return loadStorage<Notice[]>(STORAGE_KEYS.NOTICES, []);
-  },
-
-  toggleNoticeRead: async (id: string): Promise<Notice[]> => {
-    const notices = loadStorage<Notice[]>(STORAGE_KEYS.NOTICES, []);
-    const updated = notices.map(n => n.id === id ? { ...n, is_read: !n.is_read } : n);
-    saveStorage(STORAGE_KEYS.NOTICES, updated);
-    return updated;
-  },
-
-  toggleNoticeStar: async (id: string): Promise<Notice[]> => {
-    const notices = loadStorage<Notice[]>(STORAGE_KEYS.NOTICES, []);
-    const updated = notices.map(n => n.id === id ? { ...n, is_starred: !n.is_starred } : n);
-    saveStorage(STORAGE_KEYS.NOTICES, updated);
-    return updated;
-  },
-
-  // Tasks
-  getTasks: async (): Promise<Task[]> => {
-    return loadStorage<Task[]>(STORAGE_KEYS.TASKS, []);
-  },
-
-  saveTask: async (task: Task): Promise<Task[]> => {
-    const deadline = task.deadline && normalizeCampusDeadline(task.deadline);
-    if (deadline) task = { ...task, deadline };
-    const tasks = loadStorage<Task[]>(STORAGE_KEYS.TASKS, []);
-    const index = tasks.findIndex(t => t.id === task.id);
-    let updated: Task[];
-    if (index >= 0) {
-      updated = [...tasks];
-      updated[index] = task;
-    } else {
-      updated = [task, ...tasks];
-    }
-    saveStorage(STORAGE_KEYS.TASKS, updated);
-    return updated;
-  },
-
-  toggleTaskCompleted: async (id: string): Promise<Task[]> => {
-    const tasks = loadStorage<Task[]>(STORAGE_KEYS.TASKS, []);
-    const updated = tasks.map(t => t.id === id ? { ...t, is_completed: !t.is_completed } : t);
-    saveStorage(STORAGE_KEYS.TASKS, updated);
-    return updated;
-  },
-
-  deleteTask: async (id: string): Promise<Task[]> => {
-    const tasks = loadStorage<Task[]>(STORAGE_KEYS.TASKS, []);
-    const updated = tasks.filter(t => t.id !== id);
-    saveStorage(STORAGE_KEYS.TASKS, updated);
-    return updated;
-  },
-
-  reorderTasks: async (tasks: Task[]): Promise<Task[]> => {
+  toggleTaskCompleted: (id: string) => repository.update('tasks', current =>
+    (current ?? []).map(task => task.id === id ? { ...task, is_completed: !task.is_completed } : task)),
+  deleteTask: (id: string) => repository.update('tasks', current => (current ?? []).filter(task => task.id !== id)),
+  reorderTasks: (tasks: Task[]) => {
     const positions = new Map(tasks.map((task, index) => [task.id, index]));
-    const current = loadStorage<Task[]>(STORAGE_KEYS.TASKS, []);
     const position = (task: Task) => positions.get(task.id) ?? positions.size;
-    const updated = current.sort((a, b) => position(a) - position(b));
-    saveStorage(STORAGE_KEYS.TASKS, updated);
-    return updated;
+    return repository.update('tasks', current => [...(current ?? [])].sort((a, b) => position(a) - position(b)));
   },
 
-  // Custom Task Categories
-  getCustomTaskCategories: async (): Promise<CustomTaskCategory[]> => {
-    return loadStorage<CustomTaskCategory[]>(STORAGE_KEYS.CUSTOM_CATEGORIES, []);
-  },
+  getCustomTaskCategories: async () => repository.get('customCategories') ?? [],
+  saveCustomTaskCategory: (category: CustomTaskCategory) => repository.update('customCategories', current =>
+    replaceItem(current ?? [], category, true)),
+  deleteCustomTaskCategory: (id: string) => repository.update('customCategories', current =>
+    (current ?? []).filter(category => category.id !== id)),
 
-  saveCustomTaskCategory: async (category: CustomTaskCategory): Promise<CustomTaskCategory[]> => {
-    const current = loadStorage<CustomTaskCategory[]>(STORAGE_KEYS.CUSTOM_CATEGORIES, []);
-    const index = current.findIndex(c => c.id === category.id);
-    let updated: CustomTaskCategory[];
-    if (index >= 0) {
-      updated = [...current];
-      updated[index] = category;
-    } else {
-      updated = [category, ...current];
-    }
-    saveStorage(STORAGE_KEYS.CUSTOM_CATEGORIES, updated);
-    return updated;
-  },
+  getSettings: async () => ({ ...LOCAL_SETTINGS_DEFAULT, ...repository.get('settings') }),
+  saveSettings: (settings: Partial<AppSettings>) => repository.update('settings', current =>
+    ({ ...LOCAL_SETTINGS_DEFAULT, ...current, ...settings })),
 
-  deleteCustomTaskCategory: async (id: string): Promise<CustomTaskCategory[]> => {
-    const current = loadStorage<CustomTaskCategory[]>(STORAGE_KEYS.CUSTOM_CATEGORIES, []);
-    const updated = current.filter(c => c.id !== id);
-    saveStorage(STORAGE_KEYS.CUSTOM_CATEGORIES, updated);
-    return updated;
-  },
+  // 保留用户主动重置演示数据的入口，单次事务提交全部业务域。
+  resetAllData: () => repository.transact([...CORE_DOMAINS, 'customCategories'], () => ({
+    changes: {
+      user: INITIAL_USER, courses: INITIAL_COURSES, notices: INITIAL_NOTICES, tasks: INITIAL_TASKS.map(normalizeTask),
+      settings: INITIAL_SETTINGS, customCategories: INITIAL_CUSTOM_CATEGORIES,
+    },
+    result: undefined,
+  })),
 
-  // Settings
-  getSettings: async (): Promise<AppSettings> => {
-    return { ...LOCAL_SETTINGS_DEFAULT, ...loadStorage(STORAGE_KEYS.SETTINGS, {}) };
-  },
-
-  saveSettings: async (settings: AppSettings): Promise<AppSettings> => {
-    saveStorage(STORAGE_KEYS.SETTINGS, settings);
-    return settings;
-  },
-
-  // Reset to initial demo dataset
-  resetAllData: () => {
-    saveStorage(STORAGE_KEYS.USER, INITIAL_USER);
-    saveStorage(STORAGE_KEYS.COURSES, INITIAL_COURSES);
-    saveStorage(STORAGE_KEYS.NOTICES, INITIAL_NOTICES);
-    saveStorage(STORAGE_KEYS.TASKS, INITIAL_TASKS);
-    saveStorage(STORAGE_KEYS.SETTINGS, INITIAL_SETTINGS);
-    saveStorage(STORAGE_KEYS.CUSTOM_CATEGORIES, INITIAL_CUSTOM_CATEGORIES);
-  },
-
-  // Import and Merge JSON Data
-  importAndMergeData: async (backupData: any): Promise<{
-    user: UserProfile;
-    settings: AppSettings;
-    courses: Course[];
-    tasks: Task[];
-    notices: Notice[];
-    stats: {
-      addedCourses: number;
-      updatedCourses: number;
-      addedTasks: number;
-      updatedTasks: number;
-      addedNotices: number;
-      updatedNotices: number;
+  importAndMergeData: (backupData: BusinessBackup) => repository.transact(CORE_DOMAINS, current => {
+    const courses = mergeItems(current.courses ?? [], backupData.courses);
+    const tasks = mergeItems(current.tasks ?? [], backupData.tasks);
+    const notices = mergeItems(current.notices ?? [], backupData.notices);
+    const changes = {
+      user: { ...LOCAL_USER_DEFAULT, ...current.user, ...backupData.user },
+      settings: { ...LOCAL_SETTINGS_DEFAULT, ...current.settings, ...backupData.settings },
+      courses: courses.items,
+      tasks: tasks.items.map(normalizeTask),
+      notices: notices.items,
     };
-  }> => {
-    // 1. Current data
-    const currentUser = loadStorage<UserProfile>(STORAGE_KEYS.USER, LOCAL_USER_DEFAULT);
-    const currentCourses = loadStorage<Course[]>(STORAGE_KEYS.COURSES, []);
-    const currentNotices = loadStorage<Notice[]>(STORAGE_KEYS.NOTICES, []);
-    const currentTasks = loadStorage<Task[]>(STORAGE_KEYS.TASKS, []);
-    const currentSettings = loadStorage<AppSettings>(STORAGE_KEYS.SETTINGS, LOCAL_SETTINGS_DEFAULT);
-
-    // 2. User & Settings Merge
-    const mergedUser: UserProfile = backupData.user
-      ? { ...currentUser, ...backupData.user }
-      : currentUser;
-    const mergedSettings: AppSettings = backupData.settings
-      ? { ...currentSettings, ...backupData.settings }
-      : currentSettings;
-
-    // 3. Courses Merge
-    let addedCourses = 0;
-    let updatedCourses = 0;
-    const courseMap = new Map<string, Course>();
-    currentCourses.forEach(c => courseMap.set(c.id, c));
-
-    if (Array.isArray(backupData.courses)) {
-      backupData.courses.forEach((c: Course) => {
-        if (c && c.id) {
-          if (courseMap.has(c.id)) {
-            updatedCourses++;
-          } else {
-            addedCourses++;
-          }
-          courseMap.set(c.id, { ...courseMap.get(c.id), ...c });
-        }
-      });
-    }
-    const mergedCourses = Array.from(courseMap.values());
-
-    // 4. Tasks Merge
-    let addedTasks = 0;
-    let updatedTasks = 0;
-    const taskMap = new Map<string, Task>();
-    currentTasks.forEach(t => taskMap.set(t.id, t));
-
-    if (Array.isArray(backupData.tasks)) {
-      backupData.tasks.forEach((t: Task) => {
-        if (t && t.id) {
-          if (taskMap.has(t.id)) {
-            updatedTasks++;
-          } else {
-            addedTasks++;
-          }
-          taskMap.set(t.id, { ...taskMap.get(t.id), ...t });
-        }
-      });
-    }
-    const mergedTasks = Array.from(taskMap.values());
-
-    // 5. Notices Merge
-    let addedNotices = 0;
-    let updatedNotices = 0;
-    const noticeMap = new Map<string, Notice>();
-    currentNotices.forEach(n => noticeMap.set(n.id, n));
-
-    if (Array.isArray(backupData.notices)) {
-      backupData.notices.forEach((n: Notice) => {
-        if (n && n.id) {
-          if (noticeMap.has(n.id)) {
-            updatedNotices++;
-          } else {
-            addedNotices++;
-          }
-          noticeMap.set(n.id, { ...noticeMap.get(n.id), ...n });
-        }
-      });
-    }
-    const mergedNotices = Array.from(noticeMap.values());
-
-    // 6. Save to LocalStorage
-    saveStorage(STORAGE_KEYS.USER, mergedUser);
-    saveStorage(STORAGE_KEYS.SETTINGS, mergedSettings);
-    saveStorage(STORAGE_KEYS.COURSES, mergedCourses);
-    saveStorage(STORAGE_KEYS.TASKS, mergedTasks);
-    saveStorage(STORAGE_KEYS.NOTICES, mergedNotices);
-
-    return {
-      user: mergedUser,
-      settings: mergedSettings,
-      courses: mergedCourses,
-      tasks: mergedTasks,
-      notices: mergedNotices,
+    return { changes, result: {
+      ...changes,
       stats: {
-        addedCourses,
-        updatedCourses,
-        addedTasks,
-        updatedTasks,
-        addedNotices,
-        updatedNotices,
+        addedCourses: courses.added, updatedCourses: courses.updated,
+        addedTasks: tasks.added, updatedTasks: tasks.updated,
+        addedNotices: notices.added, updatedNotices: notices.updated,
       },
-    };
-  },
+    } };
+  }),
 
   // AI Chat and Tool Request
   sendAIChat: async (message: string, context?: any): Promise<{ reply: string; suggested_actions?: string[] }> => {
@@ -349,7 +178,6 @@ export const CampusAPI = {
       const res = await fetch('/api/focus/leaderboard');
       if (res.ok) {
         const data = await res.json();
-        saveStorage(STORAGE_KEYS.LEADERBOARD, data);
         return data;
       }
     } catch (e) {}
@@ -510,19 +338,8 @@ const INITIAL_PEER_STUDENTS: Omit<LeaderboardStudent, 'rank'>[] = [
 ];
 
 function buildRealisticFocusLeaderboard(userFocusMinutes?: number): FocusLeaderboardData {
-  const currentUser = loadStorage<UserProfile>(STORAGE_KEYS.USER, LOCAL_USER_DEFAULT);
-
-  // Determine current user focus minutes
-  let actualUserMinutes = typeof userFocusMinutes === 'number' ? userFocusMinutes : 75;
-  try {
-    const raw = localStorage.getItem('campus_os_pomodoro_stats_v2');
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (typeof parsed.totalFocusMinutes === 'number' && parsed.totalFocusMinutes > 0) {
-        actualUserMinutes = parsed.totalFocusMinutes;
-      }
-    }
-  } catch (e) {}
+  const currentUser = { ...LOCAL_USER_DEFAULT, ...repository.get('user') };
+  const actualUserMinutes = userFocusMinutes ?? summarizeFocusDay(repository.get('focusHistory') ?? [], campusDate()).totalMinutes;
 
   const currentStudentUser: Omit<LeaderboardStudent, 'rank'> = {
     id: 'user_current',

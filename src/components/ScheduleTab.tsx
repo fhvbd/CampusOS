@@ -403,7 +403,6 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
           settings={settings}
           onSelectCourse={onSelectCourse}
           onSelectTask={onSelectTask}
-          onSaveTask={onSaveTask}
         />
       )}
 

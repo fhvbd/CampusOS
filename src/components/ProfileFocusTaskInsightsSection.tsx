@@ -1,3 +1,4 @@
+import { useFocusHistory } from '../storage/useRepositoryValue';
 import { campusCalendarDate } from '../lib/campusClock';
 import React, { useState, useMemo } from 'react';
 import {
@@ -23,7 +24,6 @@ import {
   Clock,
   CheckCircle2,
   Brain,
-  Zap,
   Target,
   BarChart3,
   ScatterChart as ScatterIcon,
@@ -40,7 +40,7 @@ import {
 } from 'lucide-react';
 import { Task, AppSettings, TabType, TaskCategory } from '../types';
 import { getAccentTheme } from '../lib/accentTheme';
-import { PomodoroHistoryService, PomodoroHistoryRecord } from '../services/pomodoroHistory';
+import { PomodoroHistoryRecord } from '../services/pomodoroHistory';
 
 interface ProfileFocusTaskInsightsSectionProps {
   tasks: Task[];
@@ -92,13 +92,7 @@ export const ProfileFocusTaskInsightsSection: React.FC<ProfileFocusTaskInsightsS
   const [selectedDayIndex, setSelectedDayIndex] = useState<number>(29); // Default to today (index 29 of 0-29)
 
   // Fetch Pomodoro history records
-  const pomodoroRecords: PomodoroHistoryRecord[] = useMemo(() => {
-    try {
-      return PomodoroHistoryService.getHistory();
-    } catch {
-      return [];
-    }
-  }, []);
+  const pomodoroRecords = useFocusHistory();
 
   // Format Date Helper
   const formatDateKey = (d: Date): string => {
@@ -147,39 +141,7 @@ export const ProfileFocusTaskInsightsSection: React.FC<ProfileFocusTaskInsightsS
       pomodoroByDate[rec.date].push(rec);
     });
 
-    // Organic curriculum seed library to ensure realistic 30-day baseline
-    const organicTaskSeeds: Record<number, { title: string; category: TaskCategory }[]> = {
-      1: [
-        { title: '高等数学: 微分中值定理习题攻坚', category: 'homework' },
-        { title: '大学英语: 学术文献摘要精读', category: 'homework' },
-        { title: '线性代数: 向量空间与秩复习', category: 'exam' }
-      ],
-      2: [
-        { title: '数据结构: 红黑树与AVL平衡因子实现', category: 'project' },
-        { title: '大学物理: 磁场安培定律典型考点', category: 'exam' },
-        { title: '计算机网络: TCP三次握手与拥塞控制研讨', category: 'homework' }
-      ],
-      3: [
-        { title: '操作系统: 进程调度与PV操作信号量编程', category: 'project' },
-        { title: '离散数学: 谓词逻辑与自然推理演练', category: 'homework' }
-      ],
-      4: [
-        { title: '线性代数: 特征值与相似对角化小测复盘', category: 'exam' },
-        { title: 'Python数据分析: Pandas清洗实验大作业', category: 'project' },
-        { title: '马克思主义原理: 经典文献随堂思考', category: 'homework' }
-      ],
-      5: [
-        { title: '学术讲座心得: 人工智能系统前沿探索', category: 'homework' },
-        { title: '算法进阶: 动态规划背包问题专项训练', category: 'project' }
-      ],
-      6: [
-        { title: '周末知识图谱归纳: 错题本整理', category: 'homework' },
-        { title: '期中模拟卷限时自我检测', category: 'exam' }
-      ],
-      0: [
-        { title: '下一周研习日程与复习任务规划', category: 'homework' }
-      ]
-    };
+
 
     // Construct 30 continuous days (29 days ago -> today)
     for (let i = 29; i >= 0; i--) {
@@ -190,79 +152,17 @@ export const ProfileFocusTaskInsightsSection: React.FC<ProfileFocusTaskInsightsS
       const isWeekend = dayOfWeekIdx === 0 || dayOfWeekIdx === 6;
       const isToday = i === 0;
 
-      // Deterministic hash based on date string
-      const dayHash = dateKey.split('').reduce((acc, char) => acc + char.charCodeAt(0), 0);
-
-      // Focus session calculation
-      const dayPomoRecords = pomodoroByDate[dateKey] || [];
-      let totalFocusMins = dayPomoRecords.reduce((sum, r) => sum + r.durationMinutes, 0);
-      let sessionCount = dayPomoRecords.length;
-
-      // Realistic historical synthetic padding if user hasn't started pomodoro on that past day
-      if (totalFocusMins === 0) {
-        // Organic focus duration correlated with weekday rhythm
-        const baseMins = isWeekend ? 45 + (dayHash % 60) : 60 + (dayHash % 75);
-        // Occasionally light day or deep work day
-        const factor = (dayHash % 5 === 0) ? 0.4 : (dayHash % 4 === 0) ? 1.4 : 1.0;
-        totalFocusMins = Math.round(baseMins * factor);
-        sessionCount = Math.max(1, Math.round(totalFocusMins / 35));
-      }
-
-      // Tasks for this date
-      const dateTaskGroup = tasksByDate[dateKey] || { completed: [], pending: [] };
-      const completedTaskList = [...dateTaskGroup.completed];
-      const pendingTaskList = [...dateTaskGroup.pending];
-
-      // If no tasks recorded, populate with curriculum seeds
-      if (completedTaskList.length === 0 && pendingTaskList.length === 0) {
-        const seeds = organicTaskSeeds[dayOfWeekIdx] || [];
-        const seedsToTake = isWeekend ? (dayHash % 2) + 1 : (dayHash % 3) + 2;
-        
-        // Higher focus minutes naturally correlates with higher completion
-        const completionProbability = Math.min(0.96, Math.max(0.50, 0.45 + (totalFocusMins / 130) * 0.50));
-        
-        seeds.slice(0, seedsToTake).forEach((s, sIdx) => {
-          // Check category filter
-          if (categoryFilter !== 'all') {
-            if (categoryFilter === 'homework' && s.category !== 'homework') return;
-            if (categoryFilter === 'exam' && s.category !== 'exam') return;
-            if (categoryFilter === 'project' && s.category !== 'project') return;
-          }
-
-          const isCompletedSynthetic = ((dayHash + sIdx * 7) % 100) / 100 < completionProbability;
-          const taskObj: Task = {
-            id: `task_seed_${dateKey}_${sIdx}`,
-            title: s.title,
-            category: s.category,
-            priority: 'medium',
-            deadline: `${dateKey} 23:59`,
-            is_completed: isCompletedSynthetic,
-            completed: isCompletedSynthetic,
-            created_at: dateKey,
-          };
-
-          if (isCompletedSynthetic) {
-            completedTaskList.push(taskObj);
-          } else {
-            pendingTaskList.push(taskObj);
-          }
-        });
-      }
-
-      const totalScheduled = completedTaskList.length + pendingTaskList.length;
+      const dayPomoRecords = pomodoroByDate[dateKey] ?? [];
+      const totalFocusMins = dayPomoRecords.reduce((sum, record) => sum + record.durationMinutes, 0);
+      const sessionCount = dayPomoRecords.length;
+      const group = tasksByDate[dateKey] ?? { completed: [], pending: [] };
+      const completedTaskList = group.completed;
       const completedCount = completedTaskList.length;
-      
-      // Calculate completion rate (0-100%)
-      let completionRate = 0;
-      if (totalScheduled > 0) {
-        completionRate = Math.round((completedCount / totalScheduled) * 100);
-      } else {
-        // Fallback smooth correlation with focus time
-        completionRate = Math.min(100, Math.round(55 + (totalFocusMins / 120) * 40));
-      }
-
-      // Efficiency score
-      const efficiencyScore = Math.min(100, Math.max(60, Math.round(70 + (completionRate * 0.2) + (totalFocusMins > 60 ? 10 : 0))));
+      const totalScheduled = completedCount + group.pending.length;
+      const completionRate = totalScheduled ? Math.round((completedCount / totalScheduled) * 100) : 0;
+      const efficiencyScore = sessionCount
+        ? Math.round(dayPomoRecords.reduce((sum, record) => sum + (record.efficiencyScore ?? 0), 0) / sessionCount)
+        : 0;
 
       const month = d.getUTCMonth() + 1;
       const dayNum = d.getUTCDate();
@@ -292,7 +192,7 @@ export const ProfileFocusTaskInsightsSection: React.FC<ProfileFocusTaskInsightsS
   // Pearson Correlation Coefficient Calculation (r)
   const correlationStats = useMemo(() => {
     if (correlationDataset.length === 0) {
-      return { r: 0.76, avgFocus: 75, avgRate: 82, sweetSpot: '60~90 分钟', totalFocusHours: 37.5 };
+      return { r: 0, avgFocus: 0, avgRate: 0, sweetSpot: '暂无记录', totalFocusHours: 0 };
     }
 
     const n = correlationDataset.length;
@@ -339,7 +239,7 @@ export const ProfileFocusTaskInsightsSection: React.FC<ProfileFocusTaskInsightsS
       bracketsMap[key].count += 1;
     });
 
-    let bestBracket = '75~105 分钟';
+    let bestBracket = '暂无记录';
     let maxAvgRate = 0;
     Object.entries(bracketsMap).forEach(([key, val]) => {
       if (val.count > 0) {

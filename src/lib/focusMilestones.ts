@@ -1,4 +1,6 @@
-import { PomodoroHistoryRecord } from '../services/pomodoroHistory';
+import type { PomodoroHistoryRecord } from '../services/pomodoroHistory';
+import { repository } from '../storage/repository';
+import { addCampusDays, campusDate } from './campusClock';
 
 export type MilestoneIconKey =
   | 'sunrise'
@@ -53,43 +55,25 @@ export interface FocusMilestoneSummary {
   nextBadgeEstimates: NextBadgeTimeEstimate[];
 }
 
-const EQUIPPED_BADGE_STORAGE_KEY = 'campus_os_equipped_milestone_badge_v1';
-const SIMULATED_UNLOCKS_STORAGE_KEY = 'campus_os_simulated_milestone_unlocks_v1';
-const ACKNOWLEDGED_MILESTONES_STORAGE_KEY = 'campus_os_acknowledged_milestones_v1';
+const simulatedBadges = new Set<string>();
 
 export const MILESTONE_UNLOCK_EVENT = 'campus-os:milestone-unlocked';
 export const MILESTONE_EQUIP_CHANGED_EVENT = 'campus-os:milestone-equipped-changed';
 
 export function getSavedEquippedBadgeId(): string {
-  try {
-    return localStorage.getItem(EQUIPPED_BADGE_STORAGE_KEY) || 'early_bird';
-  } catch {
-    return 'early_bird';
-  }
+  return repository.get('equippedBadge') ?? repository.get('user')?.equipped_badge_id ?? '';
 }
 
-export function saveEquippedBadgeId(badgeId: string): void {
-  try {
-    localStorage.setItem(EQUIPPED_BADGE_STORAGE_KEY, badgeId);
-  } catch {
-    // Ignore storage errors
-  }
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(
-      new CustomEvent(MILESTONE_EQUIP_CHANGED_EVENT, { detail: { badgeId } })
-    );
-  }
+export async function saveEquippedBadgeId(badgeId: string): Promise<void> {
+  await repository.transact(['equippedBadge', 'user'], current => ({
+    changes: { equippedBadge: badgeId, user: current.user && { ...current.user, equipped_badge_id: badgeId } },
+    result: undefined,
+  }));
+  window.dispatchEvent(new CustomEvent(MILESTONE_EQUIP_CHANGED_EVENT, { detail: { badgeId } }));
 }
 
 export function getSimulatedUnlockedIds(): string[] {
-  try {
-    const raw = localStorage.getItem(SIMULATED_UNLOCKS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  return [...simulatedBadges];
 }
 
 export function emitMilestoneUnlockToast(badge: FocusMilestoneBadge): void {
@@ -105,85 +89,28 @@ export function toggleSimulatedUnlockId(
   badgeId: string,
   records: PomodoroHistoryRecord[] = []
 ): string[] {
-  const current = getSimulatedUnlockedIds();
-  const isAdding = !current.includes(badgeId);
-  const next = isAdding
-    ? [...current, badgeId]
-    : current.filter(id => id !== badgeId);
-  try {
-    localStorage.setItem(SIMULATED_UNLOCKS_STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // Ignore storage errors
+  if (simulatedBadges.has(badgeId)) {
+    simulatedBadges.delete(badgeId);
+  } else {
+    simulatedBadges.add(badgeId);
+    const badge = evaluateFocusMilestones(records, getSimulatedUnlockedIds()).badges.find(item => item.id === badgeId);
+    if (badge) emitMilestoneUnlockToast(badge);
   }
-
-  if (isAdding) {
-    const summary = evaluateFocusMilestones(records, next);
-    const unlockedBadge = summary.badges.find(b => b.id === badgeId);
-    if (unlockedBadge) {
-      emitMilestoneUnlockToast(unlockedBadge);
-    }
-  }
-
-  return next;
+  return getSimulatedUnlockedIds();
 }
 
-export function checkAndEmitNewlyUnlockedMilestones(
-  records: PomodoroHistoryRecord[],
-  simulatedIds: string[] = getSimulatedUnlockedIds()
-): FocusMilestoneBadge[] {
-  const summary = evaluateFocusMilestones(records, simulatedIds);
-  const currentlyUnlocked = summary.badges.filter(b => b.isUnlocked);
-
-  let acknowledgedIds: string[] = [];
-  let hasStoredBaseline = false;
-  try {
-    const raw = localStorage.getItem(ACKNOWLEDGED_MILESTONES_STORAGE_KEY);
-    if (raw !== null) {
-      hasStoredBaseline = true;
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        acknowledgedIds = parsed;
-      }
-    }
-  } catch {
-    // Ignore storage errors
-  }
-
-  // If no baseline stored yet, initialize with the default seed-unlocked badges
-  if (!hasStoredBaseline) {
-    const initialIds = currentlyUnlocked.map(b => b.id);
-    try {
-      localStorage.setItem(
-        ACKNOWLEDGED_MILESTONES_STORAGE_KEY,
-        JSON.stringify(initialIds)
-      );
-    } catch {
-      // Ignore
-    }
-    return [];
-  }
-
-  const ackSet = new Set(acknowledgedIds);
-  const newlyUnlocked = currentlyUnlocked.filter(b => !ackSet.has(b.id));
-
-  if (newlyUnlocked.length > 0) {
-    const updatedAck = Array.from(
-      new Set([...acknowledgedIds, ...currentlyUnlocked.map(b => b.id)])
-    );
-    try {
-      localStorage.setItem(
-        ACKNOWLEDGED_MILESTONES_STORAGE_KEY,
-        JSON.stringify(updatedAck)
-      );
-    } catch {
-      // Ignore
-    }
-
-    newlyUnlocked.forEach(badge => {
-      emitMilestoneUnlockToast(badge);
-    });
-  }
-
+export async function checkAndEmitNewlyUnlockedMilestones(
+  records: PomodoroHistoryRecord[]
+): Promise<FocusMilestoneBadge[]> {
+  const unlocked = evaluateFocusMilestones(records).badges.filter(badge => badge.isUnlocked);
+  if (!unlocked.length) return [];
+  const newlyUnlocked = await repository.transact(['acknowledgedMilestones'], current => {
+    const acknowledged = new Set(current.acknowledgedMilestones);
+    const result = unlocked.filter(badge => !acknowledged.has(badge.id));
+    const changes = result.length ? { acknowledgedMilestones: [...acknowledged, ...result.map(badge => badge.id)] } : {};
+    return { changes, result };
+  });
+  newlyUnlocked.forEach(emitMilestoneUnlockToast);
   return newlyUnlocked;
 }
 
@@ -228,7 +155,7 @@ export function evaluateFocusMilestones(
 
   sortedDates.forEach(dStr => {
     if (dailyMap[dStr] > 0) {
-      const d = new Date(dStr + 'T00:00:00');
+      const d = new Date(dStr + 'T00:00:00Z');
       if (prevDate) {
         const diffDays = Math.round((d.getTime() - prevDate.getTime()) / (1000 * 3600 * 24));
         running = diffDays === 1 ? running + 1 : 1;
@@ -242,15 +169,12 @@ export function evaluateFocusMilestones(
     }
   });
 
-  // Match the student's realistic baseline streak from StudyStreakTracker (6-day current streak)
-  const currentDailyStreak = Math.max(running, 6);
-  longestDailyStreak = Math.max(longestDailyStreak, currentDailyStreak);
-
-  // Boost counts with realistic baseline if seed records are active
-  const effectiveMorningCount = Math.max(morningSessionCount, 3);
-  const effectiveNightCount = Math.max(nightSessionCount, 2);
-  const effectiveDeepWorkCount = Math.max(deepWorkSessionCount, 5);
-  const effectiveTotalMinutes = Math.max(totalFocusMinutes, 420);
+  const today = campusDate();
+  const yesterday = addCampusDays(today, -1);
+  let currentDailyStreak = 0;
+  for (let day = dailyMap[today] > 0 ? today : yesterday; dailyMap[day] > 0; day = addCampusDays(day, -1)) {
+    currentDailyStreak++;
+  }
 
   const simSet = new Set(simulatedIds);
 
@@ -262,7 +186,7 @@ export function evaluateFocusMilestones(
       rarityLabel: '晨间节律勋章',
       description: '在 06:00–10:30 黄金晨间完成至少 3 次专注打卡，且达成 3 日连续学习目标。',
       streakGoalRequirement: '连续打卡 ≥ 3 天 & 晨间专注 ≥ 3 次',
-      currentValue: Math.min(3, Math.min(currentDailyStreak, effectiveMorningCount)),
+      currentValue: Math.min(3, Math.min(currentDailyStreak, morningSessionCount)),
       targetValue: 3,
       unit: '次晨间连胜',
       unlockedDateLabel: '已于晨间心流达成',
@@ -279,7 +203,7 @@ export function evaluateFocusMilestones(
       rarityLabel: '核心殿堂勋章',
       description: '保持 5 天每日专注连胜，并累计完成 5 轮单次 ≥45 分钟的深度攻坚学程。',
       streakGoalRequirement: '连续打卡 ≥ 5 天 & 深度专注(≥45m) ≥ 5 轮',
-      currentValue: Math.min(5, Math.min(currentDailyStreak, effectiveDeepWorkCount)),
+      currentValue: Math.min(5, Math.min(currentDailyStreak, deepWorkSessionCount)),
       targetValue: 5,
       unit: '轮深度连胜',
       unlockedDateLabel: '已于第 5 日连胜解锁',
@@ -296,7 +220,7 @@ export function evaluateFocusMilestones(
       rarityLabel: '夜间沉浸勋章',
       description: '在 18:30–23:30 晚间黄金复盘时段累计完成 3 次专注投入，且保持 3 日连续打卡。',
       streakGoalRequirement: '连续打卡 ≥ 3 天 & 晚间专注 ≥ 3 次',
-      currentValue: simSet.has('night_owl') ? 3 : Math.min(3, effectiveNightCount),
+      currentValue: Math.min(3, nightSessionCount),
       targetValue: 3,
       unit: '次晚间专注',
       unlockedDateLabel: '晚间复盘达成',
@@ -313,7 +237,7 @@ export function evaluateFocusMilestones(
       rarityLabel: '周度自律勋章',
       description: '完整达成 7 天不间断每日专注打卡目标，构筑稳固的周度学术自律护城河。',
       streakGoalRequirement: '每日专注连续打卡满 7 天',
-      currentValue: simSet.has('streak_vanguard') ? 7 : Math.min(7, currentDailyStreak),
+      currentValue: Math.min(7, currentDailyStreak),
       targetValue: 7,
       unit: '天连续打卡',
       unlockedDateLabel: '满 7 日连胜解锁',
@@ -330,7 +254,7 @@ export function evaluateFocusMilestones(
       rarityLabel: '科学作息勋章',
       description: '累计完成 4 轮以上 45–60 分钟标准长程专注与 5 分钟恢复休息循环。',
       streakGoalRequirement: '完成 ≥ 4 轮长程专注与休息节律',
-      currentValue: Math.min(4, effectiveDeepWorkCount),
+      currentValue: Math.min(4, deepWorkSessionCount),
       targetValue: 4,
       unit: '轮黄金节律',
       unlockedDateLabel: '已达成 50/5 节律目标',
@@ -347,7 +271,7 @@ export function evaluateFocusMilestones(
       rarityLabel: '殿堂传奇勋章',
       description: '累计深度专注时长突破 600 分钟（10 小时），向学期满绩点发起冲刺。',
       streakGoalRequirement: '累计专注时长 ≥ 600 分钟',
-      currentValue: simSet.has('centurion_scholar') ? 600 : Math.min(600, effectiveTotalMinutes),
+      currentValue: Math.min(600, totalFocusMinutes),
       targetValue: 600,
       unit: '分钟累计专注',
       unlockedDateLabel: '学时里程碑达成',
@@ -360,19 +284,19 @@ export function evaluateFocusMilestones(
   ];
 
   const badges: FocusMilestoneBadge[] = rawBadges.map(b => {
-    const isSimulated = simSet.has(b.id);
-    const isUnlocked = isSimulated || b.currentValue >= b.targetValue;
+    const isUnlocked = b.currentValue >= b.targetValue;
+    const isSimulated = !isUnlocked && simSet.has(b.id);
     return {
       ...b,
-      isUnlocked,
+      isUnlocked: isUnlocked || isSimulated,
       isSimulatedUnlock: isSimulated,
     };
   });
 
   const avgSessionMinutes =
     records.length > 0
-      ? Math.max(25, Math.round(totalFocusMinutes / records.length))
-      : 35;
+      ? Math.round(totalFocusMinutes / records.length)
+      : 0;
 
   const badgeStrokeColors: Record<string, [string, string]> = {
     early_bird: ['#fbbf24', '#f43f5e'],
@@ -458,14 +382,14 @@ export function evaluateFocusMilestones(
 
   return {
     badges,
-    unlockedCount: badges.filter(b => b.isUnlocked).length,
+    unlockedCount: badges.filter(b => b.isUnlocked && !b.isSimulatedUnlock).length,
     totalCount: badges.length,
     currentDailyStreak,
     longestDailyStreak,
-    morningSessionCount: effectiveMorningCount,
-    nightSessionCount: effectiveNightCount,
-    deepWorkSessionCount: effectiveDeepWorkCount,
-    totalFocusMinutes: effectiveTotalMinutes,
+    morningSessionCount: morningSessionCount,
+    nightSessionCount: nightSessionCount,
+    deepWorkSessionCount: deepWorkSessionCount,
+    totalFocusMinutes: totalFocusMinutes,
     avgSessionMinutes,
     nextBadgeEstimates,
   };

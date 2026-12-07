@@ -1,3 +1,4 @@
+import { useFocusHistory } from '../storage/useRepositoryValue';
 import { campusCalendarDate } from '../lib/campusClock';
 import React, { useState, useMemo } from 'react';
 import {
@@ -11,7 +12,6 @@ import {
   BarChart3,
 } from 'lucide-react';
 import {
-  PomodoroHistoryService,
   PomodoroHistoryRecord,
 } from '../services/pomodoroHistory';
 import { AppSettings, TabType, Task } from '../types';
@@ -136,49 +136,6 @@ function computeIntensityLevel(minutes: number): 0 | 1 | 2 | 3 | 4 {
   return 4;
 }
 
-// Deterministic academic focus baseline for historical dates without explicit localStorage records
-function getDeterministicAcademicMinutes(
-  dateStr: string,
-  weekdayIdx: number,
-  daysAgo: number
-): { minutes: number; sessionCount: number; subjects: string[] } {
-  let hash = 0;
-  for (let i = 0; i < dateStr.length; i++) {
-    hash = (hash * 31 + dateStr.charCodeAt(i)) % 997;
-  }
-
-  // Realistic university student weekly rhythm:
-  // Tue (1), Wed (2), Thu (3) and Sat (5) tend to have higher deep-work blocks;
-  // Sun (6) is lighter or rest day.
-  if (daysAgo > 3 && hash % 7 === 0) {
-    return { minutes: 0, sessionCount: 0, subjects: [] };
-  }
-
-  const weekdayBase = [45, 75, 95, 80, 60, 85, 25][weekdayIdx] || 50;
-  const variance = (hash % 5) * 10 - 15;
-  const minutes = Math.max(0, weekdayBase + variance);
-
-  if (minutes === 0) {
-    return { minutes: 0, sessionCount: 0, subjects: [] };
-  }
-
-  const sessionCount = Math.max(1, Math.round(minutes / 40));
-  const subjectPool = [
-    '高等数学 (上) · 微积分专题推导',
-    '数据结构与算法 · 树与图论实训',
-    '大学英语 (四级) · 深度阅读与听力',
-    '线性代数 · 矩阵特征值习题攻坚',
-    '数字逻辑电路 · 实验报告整理',
-    '计算机组成原理 · 指令流水线复盘',
-  ];
-  const subjects: string[] = [];
-  for (let s = 0; s < sessionCount; s++) {
-    subjects.push(subjectPool[(hash + s * 3) % subjectPool.length]);
-  }
-
-  return { minutes, sessionCount, subjects };
-}
-
 export const FocusHeatmapCalendar: React.FC<FocusHeatmapCalendarProps> = ({
   onNavigateTab,
 }) => {
@@ -187,7 +144,7 @@ export const FocusHeatmapCalendar: React.FC<FocusHeatmapCalendarProps> = ({
   const [selectedWeekday, setSelectedWeekday] = useState<number | null>(null);
   const [selectedLevel, setSelectedLevel] = useState<number | null>(null);
 
-  const historyRecords = useMemo(() => PomodoroHistoryService.getHistory(), []);
+  const historyRecords = useFocusHistory();
 
   // Group real history records by YYYY-MM-DD
   const recordsByDate = useMemo(() => {
@@ -233,38 +190,9 @@ export const FocusHeatmapCalendar: React.FC<FocusHeatmapCalendarProps> = ({
       const isFuture = d.getTime() > now.getTime() && dateStr !== todayStr;
 
       const realSessions = recordsByDate[dateStr] || [];
-      let focusMinutes = 0;
-      let sessionCount = 0;
-      let sessions: PomodoroHistoryRecord[] = [];
-
-      if (isFuture) {
-        focusMinutes = 0;
-        sessionCount = 0;
-        sessions = [];
-      } else if (realSessions.length > 0) {
-        focusMinutes = realSessions.reduce((sum, r) => sum + (r.durationMinutes || 0), 0);
-        sessionCount = realSessions.length;
-        sessions = realSessions;
-      } else {
-        const daysAgo = Math.max(
-          0,
-          Math.round((now.getTime() - d.getTime()) / (1000 * 3600 * 24))
-        );
-        const seeded = getDeterministicAcademicMinutes(dateStr, weekdayIndex, daysAgo);
-        focusMinutes = seeded.minutes;
-        sessionCount = seeded.sessionCount;
-        sessions = seeded.subjects.map((subj, idx) => ({
-          id: `seed_${dateStr}_${idx}`,
-          date: dateStr,
-          time: idx === 0 ? '09:15' : idx === 1 ? '14:40' : '19:30',
-          subject: subj,
-          durationMinutes: Math.round(seeded.minutes / seeded.sessionCount),
-          completedTasks: [`完成 ${subj.split(' · ')[0]} 阶段自习目标`],
-          summaryText: `${weekdayName}深度专注打卡记录`,
-          followUpTopics: [],
-          aiEncouragement: '保持稳健的周内学习节律！',
-        }));
-      }
+      const sessions = isFuture ? [] : realSessions;
+      const focusMinutes = sessions.reduce((sum, record) => sum + record.durationMinutes, 0);
+      const sessionCount = sessions.length;
 
       const level = computeIntensityLevel(focusMinutes);
 

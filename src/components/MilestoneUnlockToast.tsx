@@ -10,13 +10,12 @@ import {
   FocusMilestoneBadge,
   MILESTONE_UNLOCK_EVENT,
   getSavedEquippedBadgeId,
-  saveEquippedBadgeId,
 } from '../lib/focusMilestones';
 import { renderMilestoneIcon } from './FocusMilestoneShowcase';
 
 interface MilestoneUnlockToastProps {
   equippedBadgeId?: string;
-  onEquipBadge: (badgeId: string) => void;
+  onEquipBadge: (badgeId: string) => void | Promise<void>;
   onNavigateToProfile: () => void;
 }
 
@@ -107,10 +106,10 @@ export const MilestoneUnlockToast: React.FC<MilestoneUnlockToastProps> = ({
     setQueue(prev => prev.slice(1));
   };
 
-  const handleEquipClick = () => {
+  const handleEquipClick = async () => {
+    if (activeBadge.isSimulatedUnlock) return;
+    try { await onEquipBadge(activeBadge.id); } catch { return; }
     setCurrentEquippedId(activeBadge.id);
-    saveEquippedBadgeId(activeBadge.id);
-    onEquipBadge(activeBadge.id);
   };
 
   const handleViewInProfileClick = () => {
@@ -181,7 +180,7 @@ export const MilestoneUnlockToast: React.FC<MilestoneUnlockToastProps> = ({
         <button
           type="button"
           onClick={handleEquipClick}
-          disabled={isEquipped}
+          disabled={isEquipped || activeBadge.isSimulatedUnlock}
           className={`flex-1 py-2 px-3 rounded-xl text-xs font-black transition-all cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5 ${
             isEquipped
               ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/40 cursor-default'

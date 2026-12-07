@@ -1,3 +1,4 @@
+import { useFocusHistory } from '../storage/useRepositoryValue';
 import { campusCalendarDate } from '../lib/campusClock';
 import React, { useMemo, useState } from 'react';
 import {
@@ -11,7 +12,6 @@ import {
 } from 'recharts';
 import { BarChart3, Clock, Flame, TrendingUp, FileDown, Check, Loader2 } from 'lucide-react';
 import { Task, SubTask, TaskPriority } from '../types';
-import { PomodoroHistoryService } from '../services/pomodoroHistory';
 import { generateTaskFocusReportPdf } from '../lib/focusReportPdf';
 
 interface TaskFocusHistoryChartProps {
@@ -48,6 +48,7 @@ export const TaskFocusHistoryChart: React.FC<TaskFocusHistoryChartProps> = ({
 }) => {
   const [exportStatus, setExportStatus] = useState<'idle' | 'generating' | 'done'>('idle');
 
+  const records = useFocusHistory();
   const { dailyData, totalMinutes, totalSessions, dailyAverage } = useMemo(() => {
     const now = campusCalendarDate();
     const buckets: DailyFocusBucket[] = [];
@@ -71,7 +72,6 @@ export const TaskFocusHistoryChart: React.FC<TaskFocusHistoryChartProps> = ({
     }
 
     const trimmedTitle = (taskTitle || task?.title || '').trim();
-    const records = PomodoroHistoryService.getHistory();
 
     if (trimmedTitle.length >= 2 || task?.id) {
       records.forEach(record => {
@@ -90,7 +90,7 @@ export const TaskFocusHistoryChart: React.FC<TaskFocusHistoryChartProps> = ({
           record.subject === courseName &&
           Boolean(task?.id && task.id.startsWith('t'));
 
-        if (!matchesId && !matchesTitle && !matchesCourseFallback) {
+        if (record.taskId ? !matchesId : !matchesTitle && !matchesCourseFallback) {
           return;
         }
 
@@ -99,17 +99,6 @@ export const TaskFocusHistoryChart: React.FC<TaskFocusHistoryChartProps> = ({
         if (directBucket) {
           directBucket.minutes += record.durationMinutes || 0;
           directBucket.sessions += 1;
-        } else if (record.id.startsWith('hist_seed_')) {
-          // Align seed history records into the trailing 7-day window so existing tasks show realistic 7-day distribution
-          const seedNum = parseInt(record.id.replace(/\D/g, ''), 10) || 1;
-          const primaryIdx = (seedNum * 2) % 6; // Day index 0..5
-          const secondaryIdx = Math.min(5, primaryIdx + 2);
-          buckets[primaryIdx].minutes += record.durationMinutes || 25;
-          buckets[primaryIdx].sessions += 1;
-          if (secondaryIdx !== primaryIdx) {
-            buckets[secondaryIdx].minutes += 25;
-            buckets[secondaryIdx].sessions += 1;
-          }
         }
       });
     }
@@ -124,7 +113,7 @@ export const TaskFocusHistoryChart: React.FC<TaskFocusHistoryChartProps> = ({
       totalSessions: sumSessions,
       dailyAverage: avg,
     };
-  }, [task?.id, task?.title, taskTitle, courseName, refreshTrigger]);
+  }, [task?.id, task?.title, taskTitle, courseName, records]);
 
   const handleDownloadPdfReport = async () => {
     if (exportStatus === 'generating') return;

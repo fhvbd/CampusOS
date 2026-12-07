@@ -1,4 +1,6 @@
-import { campusDate, campusTime } from '../lib/campusClock';
+import { useFocusHistory } from '../storage/useRepositoryValue';
+import { summarizeFocusDay } from '../storage/focusStatistics';
+import { campusDate } from '../lib/campusClock';
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
@@ -78,7 +80,6 @@ interface PomodoroTimerProps {
   externalMuteTrigger?: number;
 }
 
-const STORAGE_KEY = 'campus_os_pomodoro_stats_v2';
 
 export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
   onSuggestBreak,
@@ -152,10 +153,14 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
   const activeTask = tasks.find(t => t.id === selectedTaskId) || null;
   const pendingTasks = tasks.filter(t => !t.is_completed);
   
-  // Persistent tracking of today's study sessions
-  const [completedSessions, setCompletedSessions] = useState<number>(0);
-  const [totalFocusMinutes, setTotalFocusMinutes] = useState<number>(0);
-  const [sessionLogs, setSessionLogs] = useState<StudySessionLog[]>([]);
+  const history = useFocusHistory();
+  const stats = summarizeFocusDay(history, campusDate());
+  const completedSessions = stats.sessionCount;
+  const totalFocusMinutes = stats.totalMinutes;
+  const sessionLogs: StudySessionLog[] = stats.sessions.map(record => ({
+    id: record.id, time: record.time, subject: record.subject, duration: record.durationMinutes,
+  }));
+  const [pendingSession, setPendingSession] = useState<{ summary: SessionSummaryData; endedAt: Date; taskId?: string } | null>(null);
   const [showLogs, setShowLogs] = useState<boolean>(false);
 
   const [showSettings, setShowSettings] = useState<boolean>(false);
@@ -305,47 +310,6 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
     return summary;
   };
 
-  // Load persistent stats for today on mount
-  useEffect(() => {
-    try {
-      const todayStr = campusDate();
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed.date === todayStr) {
-          setCompletedSessions(parsed.completedSessions || 0);
-          setTotalFocusMinutes(parsed.totalFocusMinutes || 0);
-          setSessionLogs(parsed.sessionLogs || []);
-        }
-      }
-    } catch (e) {
-      console.warn('Failed to load Pomodoro stats', e);
-    }
-  }, []);
-
-  // Save persistent stats
-  const saveSessionStats = (newCount: number, addedMinutes: number, logEntry: StudySessionLog) => {
-    try {
-      const todayStr = campusDate();
-      const newTotal = totalFocusMinutes + addedMinutes;
-      const newLogs = [logEntry, ...sessionLogs];
-      setCompletedSessions(newCount);
-      setTotalFocusMinutes(newTotal);
-      setSessionLogs(newLogs);
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({
-          date: todayStr,
-          completedSessions: newCount,
-          totalFocusMinutes: newTotal,
-          sessionLogs: newLogs,
-        })
-      );
-    } catch (e) {
-      console.warn('Failed to save Pomodoro stats', e);
-    }
-  };
-
   const totalTimeForMode = 
     mode === 'work' ? workDuration * 60 : 
     mode === 'shortBreak' ? shortBreakDuration * 60 : 
@@ -354,7 +318,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
   const progressPercent = Math.min(100, Math.max(0, ((totalTimeForMode - timeLeft) / totalTimeForMode) * 100));
 
   // Audio tone synthesizer using Web Audio API
-  const playAlertSound = (type: 'finish' | 'tick') => {
+  const playAlertSound = React.useCallback((type: 'finish' | 'tick') => {
     if (isMuted) return;
     try {
       const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -380,9 +344,67 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
     } catch (e) {
       console.warn('Audio Context tone not permitted', e);
     }
-  };
+  }, [isMuted]);
 
-  // Timer Tick
+  // 历史落库后再显示本轮报告和休息建议。
+  const finishWorkSession = React.useCallback(async (commit: NonNullable<typeof pendingSession>) => {
+    const { summary, endedAt, taskId } = commit;
+    let saved;
+    try {
+      saved = await PomodoroHistoryService.addRecordFromSummary(summary, endedAt, taskId);
+    } catch {
+      setPendingSession(commit);
+      return;
+    }
+    setPendingSession(null);
+    setShowBreakSuggestion(true);
+    const day = summarizeFocusDay(saved, campusDate(endedAt));
+    const nextTotalMinutes = day.totalMinutes;
+    const nextCompleted = day.sessionCount;
+    // Check 50-minute break milestone
+    const isFiftyMinMilestone = summary.durationMinutes >= 50 || (nextTotalMinutes >= 50 && nextTotalMinutes % 50 === 0);
+    if (isFiftyMinMilestone && onFiftyMinuteBreakNotification) {
+      onFiftyMinuteBreakNotification();
+    }
+
+    // Browser push notification upon completion
+    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted' && focusPushEnabled) {
+      try {
+        if (isFiftyMinMilestone) {
+          const quickAct = getRecommendedQuickActivity();
+          new Notification('🔔 50分钟专注达成！课间微活动提醒', {
+            body: `已持续专注 50 分钟！当前时段专属微活动建议：【${quickAct.title}】(${quickAct.englishTitle})。请立刻站起活动或补水！`,
+            tag: 'focus-50m-break',
+          });
+        } else {
+          new Notification('🎉 专注周期圆满达成！', {
+            body: `太棒了！已顺利完成 ${summary.durationMinutes} 分钟【${summary.subject}】自习。请站起补水活动，开始休息吧！`,
+            tag: 'focus-finish',
+          });
+        }
+      } catch (e) {}
+    }
+
+    setActiveSessionSummary(summary);
+    setShowSummaryModal(true);
+
+    if (onSessionComplete) {
+      onSessionComplete(summary);
+    }
+
+    if (onIntervalEnd) {
+      onIntervalEnd('work', summary.durationMinutes);
+    }
+
+    // Auto determine recommended break duration
+    const isLong = nextCompleted % 4 === 0;
+    const breakTime = isLong ? longBreakDuration : shortBreakDuration;
+
+    if (onSuggestBreak) {
+      onSuggestBreak(breakTime, summary.subject);
+    }
+  }, [focusPushEnabled, longBreakDuration, shortBreakDuration, onFiftyMinuteBreakNotification, onSessionComplete, onIntervalEnd, onSuggestBreak]);
+
   useEffect(() => {
     let interval: NodeJS.Timeout | null = null;
 
@@ -416,74 +438,16 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
       if (mode === 'work') {
         const nextCompleted = completedSessions + 1;
         const nextTotalMinutes = totalFocusMinutes + workDuration;
-        const now = new Date();
-        const timeStr = campusTime(now);
-        
-        const newLog: StudySessionLog = {
-          id: `log_${Date.now()}`,
-          time: timeStr,
-          subject: selectedSubject,
-          duration: workDuration,
-        };
-
-        saveSessionStats(nextCompleted, workDuration, newLog);
-        setShowBreakSuggestion(true);
-
-        // Generate intelligent Session Summary with task recap and follow-up topics
-        const summary = generateSessionSummary({
+        const summary = { ...generateSessionSummary({
           subject: selectedSubject,
           duration: workDuration,
           completedSessionsToday: nextCompleted,
           totalFocusMinutesToday: nextTotalMinutes,
           tasks,
           courses,
-        });
+        }), id: `summary_${crypto.randomUUID()}` };
 
-        // Persist to historical study session archive
-        PomodoroHistoryService.addRecordFromSummary(summary);
-
-        // Check 50-minute break milestone
-        const isFiftyMinMilestone = workDuration >= 50 || (nextTotalMinutes >= 50 && nextTotalMinutes % 50 === 0);
-        if (isFiftyMinMilestone && onFiftyMinuteBreakNotification) {
-          onFiftyMinuteBreakNotification();
-        }
-
-        // Browser push notification upon completion
-        if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted' && focusPushEnabled) {
-          try {
-            if (isFiftyMinMilestone) {
-              const quickAct = getRecommendedQuickActivity();
-              new Notification('🔔 50分钟专注达成！课间微活动提醒', {
-                body: `已持续专注 50 分钟！当前时段专属微活动建议：【${quickAct.title}】(${quickAct.englishTitle})。请立刻站起活动或补水！`,
-                tag: 'focus-50m-break',
-              });
-            } else {
-              new Notification('🎉 专注周期圆满达成！', {
-                body: `太棒了！已顺利完成 ${workDuration} 分钟【${selectedSubject}】自习。请站起补水活动，开始休息吧！`,
-                tag: 'focus-finish',
-              });
-            }
-          } catch (e) {}
-        }
-
-        setActiveSessionSummary(summary);
-        setShowSummaryModal(true);
-
-        if (onSessionComplete) {
-          onSessionComplete(summary);
-        }
-
-        if (onIntervalEnd) {
-          onIntervalEnd('work', workDuration);
-        }
-
-        // Auto determine recommended break duration
-        const isLong = nextCompleted % 4 === 0;
-        const breakTime = isLong ? longBreakDuration : shortBreakDuration;
-
-        if (onSuggestBreak) {
-          onSuggestBreak(breakTime, selectedSubject);
-        }
+        void finishWorkSession({ summary, endedAt: new Date(), taskId: activeTask?.id });
       } else {
         // Break finished, ready for next work session
         if (onIntervalEnd) {
@@ -497,7 +461,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
     return () => {
       if (interval) clearInterval(interval);
     };
-  }, [isRunning, timeLeft, mode, workDuration, shortBreakDuration, longBreakDuration, completedSessions, selectedSubject, totalFocusMinutes, sessionLogs, tasks, courses, onSessionComplete, onIntervalEnd, focusPushEnabled, hasSentAboutToEndPush]);
+  }, [isRunning, timeLeft, mode, workDuration, shortBreakDuration, longBreakDuration, completedSessions, selectedSubject, totalFocusMinutes, tasks, courses, onIntervalEnd, focusPushEnabled, hasSentAboutToEndPush, activeTask?.id, finishWorkSession, playAlertSound]);
 
   // Switch Mode
   const switchMode = (newMode: PomodoroMode) => {
@@ -551,6 +515,10 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({
   return (
     <div className={`glass-panel rounded-3xl p-5 sm:p-6 space-y-4 shadow-sm border border-white/80 ${className}`}>
       
+      {pendingSession && <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+        这次专注尚未保存。{' '}
+        <button className="underline" onClick={() => void finishWorkSession(pendingSession)}>重试保存</button>
+      </p>}
       {/* Header bar */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">

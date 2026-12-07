@@ -1,5 +1,8 @@
+import { repository } from '../storage/repository';
+import { useFocusHistory, useRepositoryValue } from '../storage/useRepositoryValue';
+import { summarizeFocusDay } from '../storage/focusStatistics';
 import { campusDate } from '../lib/campusClock';
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import { 
   Target, 
   Sparkles, 
@@ -23,98 +26,46 @@ interface DailyFocusGoalCardProps {
   onGoalUpdated?: (newGoal: number) => void;
 }
 
-const STORAGE_KEY_GOAL = 'campus_os_daily_focus_goal_v1';
-const STORAGE_KEY_STATS = 'campus_os_pomodoro_stats_v2';
 const DEFAULT_GOAL_MINUTES = 120; // 2 hours default daily goal
 
+const NO_ADJUSTMENTS: Record<string, number> = {};
 const GOAL_PRESETS = [60, 90, 120, 180, 240];
 
 export const DailyFocusGoalCard: React.FC<DailyFocusGoalCardProps> = ({
   className = '',
-  refreshTrigger = 0,
   onGoalUpdated,
 }) => {
-  // 1. Goal state (persisted)
-  const [dailyGoalMinutes, setDailyGoalMinutes] = useState<number>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY_GOAL);
-      if (saved) {
-        const val = parseInt(saved, 10);
-        if (!isNaN(val) && val > 0) return val;
-      }
-    } catch (e) {}
-    return DEFAULT_GOAL_MINUTES;
-  });
+  const today = campusDate();
+  const dailyGoalMinutes = useRepositoryValue('dailyFocusGoal', DEFAULT_GOAL_MINUTES);
+  const history = useFocusHistory();
+  const adjustments = useRepositoryValue('goalAdjustments', NO_ADJUSTMENTS);
+  const loggedMinutes = summarizeFocusDay(history, today).totalMinutes;
+  const todayFocusMinutes = Math.max(0, loggedMinutes + (adjustments[today] ?? 0));
 
-  // 2. Today's accumulated focus minutes
-  const [todayFocusMinutes, setTodayFocusMinutes] = useState<number>(() => {
-    const todayStr = campusDate();
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY_STATS);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed.date === todayStr && typeof parsed.totalFocusMinutes === 'number') {
-          return parsed.totalFocusMinutes;
-        }
-      }
-    } catch (e) {}
-    return 75; // Realistic active starter minutes for today
-  });
+  const [isEditingGoal, setIsEditingGoal] = useState(false);
+  const [customGoalInput, setCustomGoalInput] = useState(dailyGoalMinutes.toString());
 
-  // Editing mode for custom goal input
-  const [isEditingGoal, setIsEditingGoal] = useState<boolean>(false);
-  const [customGoalInput, setCustomGoalInput] = useState<string>(dailyGoalMinutes.toString());
-
-  // Reload stats whenever trigger changes
-  useEffect(() => {
-    const todayStr = campusDate();
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY_STATS);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed.date === todayStr && typeof parsed.totalFocusMinutes === 'number') {
-          setTodayFocusMinutes(parsed.totalFocusMinutes);
-        }
-      }
-    } catch (e) {}
-  }, [refreshTrigger]);
-
-  // Save goal handler
-  const handleUpdateGoal = (newMinutes: number) => {
+  const handleUpdateGoal = async (newMinutes: number) => {
     const clamped = Math.max(15, Math.min(600, newMinutes));
-    setDailyGoalMinutes(clamped);
-    try {
-      localStorage.setItem(STORAGE_KEY_GOAL, clamped.toString());
-    } catch (e) {}
+    try { await repository.set('dailyFocusGoal', clamped); } catch { return; }
     setIsEditingGoal(false);
-    if (onGoalUpdated) onGoalUpdated(clamped);
+    onGoalUpdated?.(clamped);
   };
 
   const handleCustomGoalSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const val = parseInt(customGoalInput, 10);
-    if (!isNaN(val) && val > 0) {
-      handleUpdateGoal(val);
-    }
+    const value = Number(customGoalInput);
+    if (Number.isInteger(value) && value > 0) void handleUpdateGoal(value);
   };
 
-  // Quick manual adjustment for current total focus minutes
   const handleAddTodayMinutes = (delta: number) => {
-    const todayStr = campusDate();
-    const newTotal = Math.max(0, todayFocusMinutes + delta);
-    setTodayFocusMinutes(newTotal);
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY_STATS);
-      const prev = raw ? JSON.parse(raw) : {};
-      localStorage.setItem(
-        STORAGE_KEY_STATS,
-        JSON.stringify({
-          ...prev,
-          date: todayStr,
-          totalFocusMinutes: newTotal,
-        })
-      );
-    } catch (e) {}
+    // 手工调整只影响目标进度，专注统计仍按实际记录计算。
+    void repository.transact(['goalAdjustments', 'focusHistory'], current => {
+      const previous = current.goalAdjustments ?? {};
+      const minutes = summarizeFocusDay(current.focusHistory ?? [], today).totalMinutes;
+      const next = Math.max(-minutes, (previous[today] ?? 0) + delta);
+      return { changes: { goalAdjustments: { ...previous, [today]: next } }, result: undefined };
+    }).catch(() => undefined);
   };
 
   // Progress metrics calculation

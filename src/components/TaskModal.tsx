@@ -10,7 +10,6 @@ import {
   Save, 
   BookOpen,
   Sparkles,
-  Zap,
   Plus,
   Settings2,
   Trash2,
@@ -49,7 +48,6 @@ import { CampusAPI } from '../services/api';
 import { INITIAL_CUSTOM_CATEGORIES } from '../mockData';
 import { TaskFocusTimerCard } from './TaskFocusTimerCard';
 import { TaskFocusHistoryChart } from './TaskFocusHistoryChart';
-import { PomodoroHistoryService } from '../services/pomodoroHistory';
 import { generateSubtasksWithGemini, ProposedSubTaskItem } from '../services/subtaskGeneratorAI';
 
 interface TaskModalProps {
@@ -58,7 +56,7 @@ interface TaskModalProps {
   tasks?: Task[];
   isOpen: boolean;
   onClose: () => void;
-  onSave: (task: Task) => void;
+  onSave: (task: Task, durationMinutes?: number) => void | Promise<void>;
   customCategories?: CustomTaskCategory[];
   onSaveCustomCategory?: (category: CustomTaskCategory) => void;
   onDeleteCustomCategory?: (categoryId: string) => void;
@@ -457,7 +455,7 @@ const TaskModalContent: React.FC<Omit<TaskModalProps, 'isOpen'>> = ({
     showNotice(addedCount > 0 ? `已成功将 ${addedCount} 门课程转化为专属标签！` : '课表中的课程已全部存在标签');
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.title?.trim()) return;
     const deadline = normalizeCampusDeadline(formData.deadline || campusDate());
@@ -469,7 +467,7 @@ const TaskModalContent: React.FC<Omit<TaskModalProps, 'isOpen'>> = ({
     const selectedCourse = courses.find(c => c.id === formData.course_id);
     const finalTag = detectTaskAutoTag(formData.title.trim(), formData.category);
 
-    onSave({
+    const savedTask: Task = {
       id: formData.id || `t_${Date.now()}`,
       title: formData.title.trim(),
       description: formData.description || '',
@@ -500,31 +498,16 @@ const TaskModalContent: React.FC<Omit<TaskModalProps, 'isOpen'>> = ({
       tags: isWeeklyGoal 
         ? Array.from(new Set([...(formData.tags || []), 'weekly-goal']))
         : (formData.tags || []).filter(t => t !== 'weekly-goal'),
-    });
+    };
+    try { await onSave(savedTask); } catch { return; }
     onClose();
   };
 
   // Handle in-modal focus timer completion
-  const handleTimerSessionComplete = (durationMinutes: number) => {
+  const handleTimerSessionComplete = async (durationMinutes: number) => {
     const taskTitle = formData.title?.trim() || task?.title || '待办任务';
     
-    // 1. Mark all subtasks as completed
     const updatedSubtasks = subtasks.map(st => ({ ...st, is_completed: true }));
-    setSubtasks(updatedSubtasks);
-
-    // 2. Add Pomodoro history record
-    PomodoroHistoryService.addSessionRecord({
-      subject: taskTitle,
-      durationMinutes,
-      completedTasks: [taskTitle],
-      summaryText: `在待办详情中完成 ${durationMinutes} 分钟专注投入，已将「${taskTitle}」及子步骤标记完结。`,
-      taskId: formData.id || task?.id,
-    });
-    setFocusHistoryRefreshKey(prev => prev + 1);
-
-    // 3. Mark task completed & update state
-    setFormData(prev => ({ ...prev, is_completed: true }));
-
     const selectedCourse = courses.find(c => c.id === formData.course_id);
     const finalTag = detectTaskAutoTag(taskTitle, formData.category);
 
@@ -561,7 +544,10 @@ const TaskModalContent: React.FC<Omit<TaskModalProps, 'isOpen'>> = ({
         : (formData.tags || []).filter(t => t !== 'weekly-goal'),
     };
 
-    onSave(completedTask);
+    await onSave(completedTask, durationMinutes);
+    setSubtasks(updatedSubtasks);
+    setFocusHistoryRefreshKey(prev => prev + 1);
+    setFormData(prev => ({ ...prev, id: completedTask.id, is_completed: true }));
     showNotice(`🎉 专注时长 ${durationMinutes} 分钟已结算，待办与执行步骤已自动完成！`);
     window.clearTimeout(closeTimer.current);
     closeTimer.current = window.setTimeout(() => {

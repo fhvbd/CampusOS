@@ -1,4 +1,5 @@
-import { campusCalendarDate, campusDate, campusTime } from '../lib/campusClock';
+import { useFocusHistory } from '../storage/useRepositoryValue';
+import { campusCalendarDate } from '../lib/campusClock';
 import React, { useState, useMemo } from 'react';
 import {
   Flame,
@@ -26,7 +27,6 @@ import {
   Tooltip,
   Cell
 } from 'recharts';
-import { PomodoroHistoryService, PomodoroHistoryRecord } from '../services/pomodoroHistory';
 import { UserProfile, AppSettings, TabType } from '../types';
 import { getAccentTheme } from '../lib/accentTheme';
 
@@ -57,9 +57,7 @@ export const StudyStreakTracker: React.FC<StudyStreakTrackerProps> = ({
   className = '',
 }) => {
   const accentTheme = getAccentTheme(settings?.accent_color);
-  const [historyRecords, setHistoryRecords] = useState<PomodoroHistoryRecord[]>(() =>
-    PomodoroHistoryService.getHistory()
-  );
+  const historyRecords = useFocusHistory();
   const [selectedBadge, setSelectedBadge] = useState<StreakBadge | null>(null);
 
   // Helper to format YYYY-MM-DD
@@ -137,10 +135,6 @@ export const StudyStreakTracker: React.FC<StudyStreakTrackerProps> = ({
         }
       }
     });
-
-    // Ensure realistic baseline for student
-    currentStreak = Math.max(currentStreak, 6);
-    longestStreak = Math.max(longestStreak, 14, currentStreak);
 
     const totalMinutes = historyRecords.reduce((acc, r) => acc + (r.durationMinutes || 0), 0);
     const totalHours = +(totalMinutes / 60).toFixed(1);
@@ -259,11 +253,7 @@ export const StudyStreakTracker: React.FC<StudyStreakTrackerProps> = ({
       const label = `${parts[1]}/${parts[2]}`;
       const dayOfWeek = weekdays[d.getUTCDay()];
 
-      let minutes = dailyMinutesMap[dateKey] || 0;
-      // Provide realistic student activity pattern for demo
-      if (minutes === 0 && (i % 3 !== 0 || i === 0 || i === 1 || i === 2)) {
-        minutes = [35, 50, 75, 40, 90, 60][i % 6];
-      }
+      const minutes = dailyMinutesMap[dateKey] || 0;
 
       // Intensity level 0-4
       let level = 0;
@@ -297,33 +287,6 @@ export const StudyStreakTracker: React.FC<StudyStreakTrackerProps> = ({
     }
   };
 
-  // Quick check-in simulation
-  const handleQuickCheckIn = () => {
-    const now = new Date();
-    const todayStr = campusDate(now);
-    const timeStr = campusTime(now);
-
-    const newRecord: PomodoroHistoryRecord = {
-      id: `checkin_${Date.now()}`,
-      date: todayStr,
-      time: timeStr,
-      subject: '高等数学 (上) 课后复盘',
-      durationMinutes: 30,
-      completedTasks: ['高等数学第二章重点题型巩固'],
-      summaryText: '完成微积分概念梳理与课后练习，打卡今日连续自习！',
-      followUpTopics: [
-        { title: '微分中值定理典型证明技巧', difficulty: '进阶提升', actionQuery: '请解析拉格朗日中值定理辅助函数构造' }
-      ],
-      aiEncouragement: '自律是通往卓越的阶梯！今日连胜已成功续费，继续保持！',
-    };
-
-    const updated = [newRecord, ...historyRecords];
-    setHistoryRecords(updated);
-    try {
-      localStorage.setItem('campus_os_pomodoro_history_records_v1', JSON.stringify(updated));
-    } catch (e) {}
-  };
-
   return (
     <div className={`glass-panel rounded-3xl p-6 sm:p-8 space-y-7 border border-white/80 shadow-md shadow-slate-900/5 relative overflow-hidden ${className}`}>
       {/* Decorative ambient gradient matching theme */}
@@ -355,15 +318,7 @@ export const StudyStreakTracker: React.FC<StudyStreakTrackerProps> = ({
 
         {/* Quick Check-in or Pomodoro Link */}
         <div className="flex items-center gap-2 self-start sm:self-auto">
-          {!streakStats.isTodayCompleted ? (
-            <button
-              onClick={handleQuickCheckIn}
-              className="px-3.5 py-2 rounded-xl bg-linear-to-r from-amber-500 to-rose-500 hover:from-amber-600 hover:to-rose-600 text-white text-xs font-black shadow-md shadow-rose-500/20 active:scale-95 transition-all cursor-pointer flex items-center gap-1.5"
-            >
-              <Zap className="h-3.5 w-3.5 fill-white" />
-              <span>今日模拟打卡 (+30m)</span>
-            </button>
-          ) : (
+          {streakStats.isTodayCompleted && (
             <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-black">
               <CheckCircle2 className="h-4 w-4 text-emerald-600" />
               <span>今日已完成自习打卡</span>

@@ -1,3 +1,4 @@
+import { useFocusHistory } from '../storage/useRepositoryValue';
 import { campusCalendarDate, campusDeadlineDate } from '../lib/campusClock';
 import React, { useState, useMemo } from 'react';
 import {
@@ -27,7 +28,6 @@ import {
   ChevronUp
 } from 'lucide-react';
 import { Task, AppSettings, TabType } from '../types';
-import { PomodoroHistoryService, PomodoroHistoryRecord } from '../services/pomodoroHistory';
 import { getAccentTheme } from '../lib/accentTheme';
 
 interface WeeklyProductivityOverviewProps {
@@ -68,9 +68,7 @@ export const WeeklyProductivityOverview: React.FC<WeeklyProductivityOverviewProp
   const [isCollapsed, setIsCollapsed] = useState<boolean>(false);
 
   // Fetch Pomodoro history records
-  const historyRecords: PomodoroHistoryRecord[] = useMemo(() => {
-    return PomodoroHistoryService.getHistory();
-  }, []);
+  const historyRecords = useFocusHistory();
 
   // Format Date helper
   const formatDateKey = (d: Date): string => {
@@ -160,46 +158,8 @@ export const WeeklyProductivityOverview: React.FC<WeeklyProductivityOverviewProp
 
       // Combine completed task titles (avoid duplicate titles)
       const allTaskTitles = Array.from(new Set([...taskTitles, ...sessionInfo.tasks]));
-      let completedCount = allTaskTitles.length;
-
-      // Ensure realistic educational simulation data if empty for previous week days
-      // so student sees rich, instructive trend lines immediately
-      let minutes = sessionInfo.minutes;
-      if (minutes === 0 && completedCount === 0 && dateStr < todayStr) {
-        // Deterministic realistic variation based on day of week
-        const daySeed = d.getUTCDay();
-        if (daySeed === 1) { // Mon
-          minutes = 50;
-          completedCount = 2;
-          allTaskTitles.push('高等数学第一章极限习题');
-          allTaskTitles.push('大学英语六级词汇打卡');
-        } else if (daySeed === 2) { // Tue
-          minutes = 45;
-          completedCount = 1;
-          allTaskTitles.push('数据结构单链表代码编写');
-        } else if (daySeed === 3) { // Wed
-          minutes = 75;
-          completedCount = 3;
-          allTaskTitles.push('工程制图 CAD 轴测图大作业');
-          allTaskTitles.push('线性代数矩阵运算自测');
-          allTaskTitles.push('大学物理力学课后思考题');
-        } else if (daySeed === 4) { // Thu
-          minutes = 90;
-          completedCount = 3;
-          allTaskTitles.push('计算机视觉论文精读与复现');
-          allTaskTitles.push('概率论大数定律习题集');
-          allTaskTitles.push('挑战杯商业计划书草案');
-        } else if (daySeed === 5) { // Fri
-          minutes = 60;
-          completedCount = 2;
-          allTaskTitles.push('操作系统进程调度模拟实现');
-          allTaskTitles.push('学术英语文献翻译');
-        } else if (daySeed === 6) { // Sat
-          minutes = 40;
-          completedCount = 1;
-          allTaskTitles.push('周度学业复盘与笔记整理');
-        }
-      }
+      const completedCount = allTaskTitles.length;
+      const minutes = sessionInfo.minutes;
 
       // Find top subject
       let topSubject = '自主学习与待办攻坚';
@@ -225,7 +185,7 @@ export const WeeklyProductivityOverview: React.FC<WeeklyProductivityOverviewProp
         completedTaskTitles: allTaskTitles,
         focusMinutes: minutes,
         focusHours,
-        sessionCount: sessionInfo.count > 0 ? sessionInfo.count : (minutes > 0 ? Math.ceil(minutes / 30) : 0),
+        sessionCount: sessionInfo.count,
         topSubject,
         productivityScore,
       };

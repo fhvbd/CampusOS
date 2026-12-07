@@ -1,3 +1,4 @@
+import { useFocusHistory } from '../storage/useRepositoryValue';
 import { campusDate, addCampusDays, campusWeekday } from '../lib/campusClock';
 import React, { useState, useMemo, useEffect } from 'react';
 import {
@@ -27,7 +28,6 @@ import {
 import { Course, Task } from '../types';
 import { getDayName, getFullDayName, PERIOD_TIMES } from '../lib/utils';
 import {
-  PomodoroHistoryService,
   getRecordEfficiencyScore,
 } from '../services/pomodoroHistory';
 
@@ -189,7 +189,7 @@ export const ScheduleDeepWorkVisualizer: React.FC<ScheduleDeepWorkVisualizerProp
     }
   }, [selectedDay]);
 
-  const historyRecords = useMemo(() => PomodoroHistoryService.getHistory(), [tasks.length]);
+  const historyRecords = useFocusHistory();
 
   // Courses for the selected week and active day
   const dayCourses = useMemo(() => {

@@ -1,4 +1,4 @@
-import { utcDate, campusCalendarDate } from '../lib/campusClock';
+import { campusCalendarDate } from '../lib/campusClock';
 import React, { useState, useMemo } from 'react';
 import { 
   Calendar, 
@@ -12,7 +12,6 @@ import {
   ChevronUp, 
   Filter, 
   X,
-  Zap,
   Info
 } from 'lucide-react';
 import { PomodoroHistoryRecord, getRecordEfficiencyScore } from '../services/pomodoroHistory';
@@ -62,19 +61,6 @@ export const FocusConsistencyHeatmap: React.FC<FocusConsistencyHeatmapProps> = (
       recordsByDate[r.date].push(r);
     });
 
-    // Check today's minutes from pomodoro stats storage if any
-    let todayStorageMinutes = 0;
-    try {
-      const todayStr = utcDate(now);
-      const raw = localStorage.getItem('campus_os_pomodoro_stats_v2');
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed.date === todayStr && typeof parsed.totalFocusMinutes === 'number') {
-          todayStorageMinutes = parsed.totalFocusMinutes;
-        }
-      }
-    } catch (e) {}
-
     const result: HeatmapDayData[] = [];
 
     // Past 30 days: from 29 days ago up to today
@@ -90,35 +76,11 @@ export const FocusConsistencyHeatmap: React.FC<FocusConsistencyHeatmapProps> = (
 
       const dayRecords = recordsByDate[dateStr] || [];
       
-      let minutes = dayRecords.reduce((sum, r) => sum + (r.durationMinutes || 0), 0);
-      if (isToday && todayStorageMinutes > minutes) {
-        minutes = todayStorageMinutes;
-      }
-
-      // Provide realistic baseline study pattern for past days without manual records
-      // so the 30-day consistency heatmap reflects genuine academic habits
-      if (minutes === 0 && dayRecords.length === 0) {
-        // Study rhythm: active 5 out of 7 days
-        if (i % 7 !== 2 && i % 7 !== 6) {
-          minutes = [45, 60, 35, 75, 50, 90, 40][(i + 3) % 7];
-        }
-      }
-
-      const sessionsCount = Math.max(dayRecords.length, minutes > 0 ? Math.ceil(minutes / 40) : 0);
-
-      // Average efficiency calculation
-      let avgEfficiency = 0;
-      if (dayRecords.length > 0) {
-        const sum = dayRecords.reduce((acc, r) => acc + getRecordEfficiencyScore(r), 0);
-        avgEfficiency = Math.round(sum / dayRecords.length);
-      } else if (minutes > 0) {
-        avgEfficiency = Math.min(98, Math.max(82, 85 + (minutes >= 60 ? 8 : 4) + ((i * 3) % 5)));
-      }
-
-      const subjects = dayRecords.map(r => r.subject).filter(Boolean);
-      if (subjects.length === 0 && minutes > 0) {
-        subjects.push(['高等数学', '数据结构', '考研科研', '学术英语', '工程设计'][(i + 1) % 5]);
-      }
+      const minutes = dayRecords.reduce((sum, record) => sum + record.durationMinutes, 0);
+      const sessionsCount = dayRecords.length;
+      const efficiencySum = dayRecords.reduce((sum, record) => sum + getRecordEfficiencyScore(record), 0);
+      const avgEfficiency = sessionsCount ? Math.round(efficiencySum / sessionsCount) : 0;
+      const subjects = dayRecords.map(record => record.subject).filter(Boolean);
 
       // Heat intensity level (0 to 4)
       let level = 0;

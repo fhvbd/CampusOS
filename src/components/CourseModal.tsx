@@ -18,8 +18,8 @@ interface CourseModalProps {
   course?: Course | null;
   isOpen: boolean;
   onClose: () => void;
-  onSave: (course: Course) => void;
-  onDelete?: (courseId: string) => void;
+  onSave: (course: Course) => void | Promise<void>;
+  onDelete?: (courseId: string) => void | Promise<void>;
 }
 
 export const CourseModal: React.FC<CourseModalProps> = ({ isOpen, ...props }) => (
@@ -72,11 +72,11 @@ const CourseModalContent: React.FC<Omit<CourseModalProps, 'isOpen'>> = ({
     }));
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.course_name?.trim()) return;
 
-    onSave({
+    const savedCourse: Course = {
       id: formData.id || `c_${Date.now()}`,
       course_name: formData.course_name.trim(),
       course_code: formData.course_code || 'GEN1001',
@@ -95,7 +95,8 @@ const CourseModalContent: React.FC<Omit<CourseModalProps, 'isOpen'>> = ({
       exam_time: formData.exam_time,
       exam_location: formData.exam_location,
       notes: formData.notes,
-    });
+    };
+    try { await onSave(savedCourse); } catch { return; }
     onClose();
   };
 
@@ -208,9 +209,9 @@ const CourseModalContent: React.FC<Omit<CourseModalProps, 'isOpen'>> = ({
               {onDelete && (
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={async () => {
                     if (confirm('确定要删除这门课程吗？')) {
-                      onDelete(course.id);
+                      try { await onDelete(course.id); } catch { return; }
                       onClose();
                     }
                   }}

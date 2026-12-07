@@ -30,7 +30,8 @@ import { FocusModeView } from './components/FocusModeView';
 import { SharedTaskPromptModal } from './components/SharedTaskPromptModal';
 import { decodeSharedTask, SharedTaskPayload } from './lib/taskShare';
 import { CheckCircle2 } from 'lucide-react';
-import { INITIAL_USER, INITIAL_COURSES, INITIAL_NOTICES, INITIAL_TASKS, INITIAL_SETTINGS, INITIAL_CUSTOM_CATEGORIES } from './mockData';
+import { repository } from './storage/repository';
+import { useRepositoryValue } from './storage/useRepositoryValue';
 import { detectTaskAutoTag } from './lib/taskTags';
 import {
   getAccentTheme,
@@ -46,18 +47,24 @@ import { PomodoroHistoryService } from './services/pomodoroHistory';
 import {
   evaluateFocusMilestones,
   emitMilestoneUnlockToast,
-  getSimulatedUnlockedIds,
   saveEquippedBadgeId,
   checkAndEmitNewlyUnlockedMilestones,
 } from './lib/focusMilestones';
 
+const NO_COURSES: Course[] = [];
+const NO_NOTICES: Notice[] = [];
+const NO_TASKS: Task[] = [];
+const NO_CATEGORIES: CustomTaskCategory[] = [];
+
 export function App() {
   const [currentTab, setCurrentTab] = useState<TabType>('home');
-  const [user, setUser] = useState<UserProfile>(LOCAL_USER_DEFAULT);
-  const [courses, setCourses] = useState<Course[]>([]);
-  const [notices, setNotices] = useState<Notice[]>([]);
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [storedSettings, setSettings] = useState<AppSettings>(LOCAL_SETTINGS_DEFAULT);
+  const storedUser = useRepositoryValue('user', LOCAL_USER_DEFAULT);
+  const user = React.useMemo(() => ({ ...LOCAL_USER_DEFAULT, ...storedUser }), [storedUser]);
+  const courses = useRepositoryValue('courses', NO_COURSES);
+  const notices = useRepositoryValue('notices', NO_NOTICES);
+  const tasks = useRepositoryValue('tasks', NO_TASKS);
+  const savedSettings = useRepositoryValue('settings', LOCAL_SETTINGS_DEFAULT);
+  const storedSettings = React.useMemo(() => ({ ...LOCAL_SETTINGS_DEFAULT, ...savedSettings }), [savedSettings]);
   const [today, setToday] = useState(() => campusDate());
   const settings = { ...storedSettings, current_week: getSemesterWeek(storedSettings.semester_start_date, today)?.week ?? 0 };
 
@@ -70,7 +77,7 @@ export function App() {
       window.removeEventListener('focus', updateDay);
     };
   }, []);
-  const [customCategories, setCustomCategories] = useState<CustomTaskCategory[]>([]);
+  const customCategories = useRepositoryValue('customCategories', NO_CATEGORIES);
 
   // Modals state
   const [selectedCourse, setSelectedCourse] = useState<Course | null>(null);
@@ -127,8 +134,9 @@ export function App() {
 
   useEffect(() => {
     const handleWriteFailure = () => {
-      if (!getLocalStorageStatus().ready) {
-        setToastMessage({ text: '本机存储不可写，请检查浏览器的存储设置或剩余空间', type: 'info' });
+      const { error } = getLocalStorageStatus();
+      if (error) {
+        setToastMessage({ text: error, type: 'info' });
       }
     };
     window.addEventListener(LOCAL_STORAGE_STATUS_EVENT, handleWriteFailure);
@@ -146,26 +154,6 @@ export function App() {
   }, []);
 
   // Initial Load from API / Storage
-  useEffect(() => {
-    async function loadData() {
-      const [userData, coursesData, noticesData, tasksData, settingsData, categoriesData] = await Promise.all([
-        CampusAPI.getUserProfile(),
-        CampusAPI.getCourses(),
-        CampusAPI.getNotices(),
-        CampusAPI.getTasks(),
-        CampusAPI.getSettings(),
-        CampusAPI.getCustomTaskCategories(),
-      ]);
-      setUser(userData);
-      setCourses(coursesData);
-      setNotices(noticesData);
-      setTasks(tasksData);
-      setSettings(settingsData);
-      setCustomCategories(categoriesData);
-    }
-    loadData();
-  }, []);
-
   // Keyboard shortcut Ctrl+K for search, Ctrl+P for Command Palette
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -208,41 +196,32 @@ export function App() {
 
   // Handlers
   const handleReloadLocalData = async () => {
-    const [userData, coursesData, noticesData, tasksData, settingsData, categoriesData] = await Promise.all([
-      CampusAPI.getUserProfile(), CampusAPI.getCourses(), CampusAPI.getNotices(),
-      CampusAPI.getTasks(), CampusAPI.getSettings(), CampusAPI.getCustomTaskCategories(),
-    ]);
-    setUser(userData);
-    setCourses(coursesData);
-    setNotices(noticesData);
-    setTasks(tasksData);
-    setSettings(settingsData);
-    setCustomCategories(categoriesData);
+    await repository.refresh();
     showToast('已重新读取本机数据', 'info');
   };
 
   const handleSaveCourse = async (course: Course) => {
-    const updated = await CampusAPI.saveCourse(course);
-    setCourses(updated);
+    await CampusAPI.saveCourse(course, selectedCourse ?? undefined);
+
     showToast(`课程《${course.course_name}》已成功保存`);
   };
 
   const handleDeleteCourse = async (courseId: string) => {
-    const updated = await CampusAPI.deleteCourse(courseId);
-    setCourses(updated);
+    await CampusAPI.deleteCourse(courseId);
+
     showToast('课程已删除');
   };
 
   const handleToggleNoticeStar = async (noticeId: string) => {
     const updated = await CampusAPI.toggleNoticeStar(noticeId);
-    setNotices(updated);
+
     const n = updated.find(item => item.id === noticeId);
     showToast(n?.is_starred ? '已加入收藏列表' : '已取消收藏');
   };
 
   const handleToggleNoticeRead = async (noticeId: string) => {
-    const updated = await CampusAPI.toggleNoticeRead(noticeId);
-    setNotices(updated);
+    await CampusAPI.toggleNoticeRead(noticeId);
+
   };
 
   const handleConvertNoticeToTask = async (notice: Notice) => {
@@ -262,8 +241,8 @@ export function App() {
       auto_tag_label: autoTag.label,
       auto_tag_icon: autoTag.iconName,
     };
-    const updated = await CampusAPI.saveTask(newTask);
-    setTasks(updated);
+    await CampusAPI.saveTask(newTask);
+
     showToast(`已将《${notice.title.slice(0, 15)}...》截止事项加入待办清单！`);
   };
 
@@ -286,17 +265,16 @@ export function App() {
   const handleToggleTask = async (taskId: string) => {
     const previousTask = tasks.find(item => item.id === taskId);
     const updated = await CampusAPI.toggleTaskCompleted(taskId);
-    setTasks(updated);
+
     const t = updated.find(item => item.id === taskId);
 
     if (t?.is_completed) {
       const currentXp = user.xp ?? 220;
       const result = awardTaskXp(currentXp, t);
-      const updatedUser = await CampusAPI.updateUserProfile({
+      await CampusAPI.updateUserProfile({
         xp: result.newXp,
         level: result.newLevel,
       });
-      setUser(updatedUser);
 
       if (result.leveledUp) {
         showToast(`🌟 恭喜晋级 Lv.${result.newLevel} 【${result.levelInfo.title}】！获得 +${result.gainedXp} XP 待办成长奖励！`);
@@ -306,10 +284,9 @@ export function App() {
 
       // Check and trigger Milestone Unlock Celebration Toast on task completion
       const historyRecords = PomodoroHistoryService.getHistory();
-      const simIds = getSimulatedUnlockedIds();
-      const newlyUnlocked = checkAndEmitNewlyUnlockedMilestones(historyRecords, simIds);
+      const newlyUnlocked = await checkAndEmitNewlyUnlockedMilestones(historyRecords);
       if (newlyUnlocked.length === 0 && (result.leveledUp || t.priority === 'high')) {
-        const milestoneSummary = evaluateFocusMilestones(historyRecords, simIds);
+        const milestoneSummary = evaluateFocusMilestones(historyRecords);
         const targetBadge =
           milestoneSummary.badges.find(b => b.id === 'deep_work_master' && b.isUnlocked) ||
           milestoneSummary.badges.find(b => b.isUnlocked);
@@ -322,8 +299,8 @@ export function App() {
       if (t.is_recurring && t.recurrence_pattern && t.recurrence_pattern !== 'none') {
         const nextRecurringTask = generateNextRecurringTask(t);
         if (nextRecurringTask) {
-          const withNext = await CampusAPI.saveTask(nextRecurringTask);
-          setTasks(withNext);
+          await CampusAPI.saveTask(nextRecurringTask);
+
           const freqLabel = t.recurrence_pattern === 'daily' ? '每天' : t.recurrence_pattern === 'weekly' ? '每周' : '每月';
           setTimeout(() => {
             showToast(`🔄 ${freqLabel}循环任务打卡成功（已坚持 ${nextRecurringTask.recurrence_streak} 期）！已自动生成下期（${nextRecurringTask.deadline.split(' ')[0]} 截止）`);
@@ -333,21 +310,21 @@ export function App() {
     } else if (previousTask?.is_completed && !t?.is_completed) {
       const currentXp = user.xp ?? 220;
       const result = revokeTaskXp(currentXp, previousTask);
-      const updatedUser = await CampusAPI.updateUserProfile({
+      await CampusAPI.updateUserProfile({
         xp: result.newXp,
         level: result.levelInfo.level,
       });
-      setUser(updatedUser);
+
     }
   };
 
-  const handleSaveTask = async (task: Task) => {
-    const updated = await CampusAPI.saveTask(task);
-    setTasks(updated);
+  const handleSaveTask = async (task: Task, original?: Task, focusMinutes?: number) => {
+    await CampusAPI.saveTask(task, original, focusMinutes);
+
     showToast('待办任务已保存');
   };
 
-  const handleConfirmImportSharedTask = (shared: SharedTaskPayload) => {
+  const handleConfirmImportSharedTask = async (shared: SharedTaskPayload) => {
     const newTask: Task = {
       id: `task_shared_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       title: shared.title,
@@ -367,7 +344,7 @@ export function App() {
       subtasks: shared.subtasks,
     };
 
-    handleSaveTask(newTask);
+    try { await handleSaveTask(newTask); } catch { return; }
     setSharedTaskToPrompt(null);
     showToast(`✅ 已成功将同学分享的待办《${shared.title.slice(0, 14)}...》添加至您的学业日程！`);
 
@@ -391,8 +368,8 @@ export function App() {
   };
 
   const handleReorderTasks = async (reorderedTasks: Task[]) => {
-    const updated = await CampusAPI.reorderTasks(reorderedTasks);
-    setTasks(updated);
+    await CampusAPI.reorderTasks(reorderedTasks);
+
     showToast('📌 高优待办排序已保存');
   };
 
@@ -411,53 +388,44 @@ export function App() {
       auto_tag_label: autoTag.label,
       auto_tag_icon: autoTag.iconName,
     };
-    const updated = await CampusAPI.saveTask(newTask);
-    setTasks(updated);
+    await CampusAPI.saveTask(newTask);
+
     showToast('已由 AI 自动生成并加入待办清单！');
   };
 
-  const handleUpdateUser = async (updatedFields: Partial<UserProfile>) => {
-    const res = await CampusAPI.updateUserProfile(updatedFields);
-    setUser(res);
+  const handleUpdateUser = async (updatedFields: Partial<UserProfile>, original?: Partial<UserProfile>) => {
+    await CampusAPI.updateUserProfile(updatedFields, original);
+
     showToast('个人信息与校园卡已更新');
   };
 
   const handleUpdateSettings = async (updatedFields: Partial<AppSettings>) => {
-    const res = await CampusAPI.saveSettings({ ...storedSettings, ...updatedFields });
-    setSettings(res);
+    await CampusAPI.saveSettings(updatedFields);
+
     showToast('系统设置已更新');
   };
 
   const handleSaveCustomCategory = async (category: CustomTaskCategory) => {
-    const updated = await CampusAPI.saveCustomTaskCategory(category);
-    setCustomCategories(updated);
+    await CampusAPI.saveCustomTaskCategory(category);
+
     showToast(`分类「${category.name}」已保存`);
   };
 
   const handleDeleteCustomCategory = async (categoryId: string) => {
-    const updated = await CampusAPI.deleteCustomTaskCategory(categoryId);
-    setCustomCategories(updated);
+    await CampusAPI.deleteCustomTaskCategory(categoryId);
+
     showToast('分类已删除');
   };
 
-  const handleResetData = () => {
-    CampusAPI.resetAllData();
-    setUser(INITIAL_USER);
-    setCourses(INITIAL_COURSES);
-    setNotices(INITIAL_NOTICES);
-    setTasks(INITIAL_TASKS);
-    setSettings(INITIAL_SETTINGS);
-    setCustomCategories(INITIAL_CUSTOM_CATEGORIES);
+  const handleResetData = async () => {
+    try { await CampusAPI.resetAllData(); } catch { return; }
+
     showToast('已恢复为官方初始演示数据集');
   };
 
   const handleImportData = async (backupData: any) => {
     const res = await CampusAPI.importAndMergeData(backupData);
-    setUser(res.user);
-    setSettings(res.settings);
-    setCourses(res.courses);
-    setTasks(res.tasks);
-    setNotices(res.notices);
+
     showToast('本地配置数据已成功解析并合并！');
     return res;
   };
@@ -739,7 +707,7 @@ export function App() {
         tasks={tasks}
         isOpen={isTaskModalOpen}
         onClose={() => setIsTaskModalOpen(false)}
-        onSave={handleSaveTask}
+        onSave={(task, duration) => handleSaveTask(task, selectedTask ?? undefined, duration)}
         customCategories={customCategories}
         onSaveCustomCategory={handleSaveCustomCategory}
         onDeleteCustomCategory={handleDeleteCustomCategory}
@@ -836,11 +804,8 @@ export function App() {
       <MilestoneUnlockToast
         equippedBadgeId={user.equipped_badge_id}
         onEquipBadge={async (badgeId) => {
-          saveEquippedBadgeId(badgeId);
-          const updatedUser = await CampusAPI.updateUserProfile({
-            equipped_badge_id: badgeId,
-          });
-          setUser(updatedUser);
+          await saveEquippedBadgeId(badgeId);
+
           showToast('✨ 已佩戴新解锁的专注里程碑勋章！');
         }}
         onNavigateToProfile={() => {

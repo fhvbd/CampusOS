@@ -1,3 +1,4 @@
+import { useFocusHistory } from '../storage/useRepositoryValue';
 import { recordBackupDownloadRequest } from '../lib/localStorageStatus';
 import { showDeferredFeatures } from '../lib/featureVisibility';
 import { utcDate, campusDate } from '../lib/campusClock';
@@ -51,7 +52,6 @@ import { ThirtyDayTaskCompletionChart } from './ThirtyDayTaskCompletionChart';
 import { ProfileFocusTaskInsightsSection } from './ProfileFocusTaskInsightsSection';
 import { StudySessionExportCard } from './StudySessionExportCard';
 import { NotificationManager } from '../lib/notifications';
-import { PomodoroHistoryService } from '../services/pomodoroHistory';
 import {
   evaluateFocusMilestones,
   getSavedEquippedBadgeId,
@@ -72,8 +72,8 @@ interface ProfileTabProps {
   courses?: Course[];
   tasks?: Task[];
   notices?: Notice[];
-  onUpdateUser: (updated: Partial<UserProfile>) => void;
-  onUpdateSettings: (updated: Partial<AppSettings>) => void;
+  onUpdateUser: (updated: Partial<UserProfile>, original?: Partial<UserProfile>) => void | Promise<void>;
+  onUpdateSettings: (updated: Partial<AppSettings>) => void | Promise<void>;
   onResetData: () => void;
   onImportData?: (backupData: any) => Promise<any>;
   onOpenPwaModal?: () => void;
@@ -368,6 +368,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
   const [isEditing, setIsEditing] = useState(false);
   const [tempName, setTempName] = useState(user.username);
   const [tempMajor, setTempMajor] = useState(user.major);
+  const profileBeforeEdit = useRef<Partial<UserProfile>>({});
   const [showRechargeModal, setShowRechargeModal] = useState(false);
   const [rechargeAmount, setRechargeAmount] = useState('50');
   const [backupSuccessInfo, setBackupSuccessInfo] = useState<string | null>(null);
@@ -413,32 +414,24 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
     return () => window.removeEventListener(MILESTONE_EQUIP_CHANGED_EVENT, handleEquipChange);
   }, []);
 
-  const milestoneSummary = useMemo(() => {
-    const records = PomodoroHistoryService.getHistory();
-    return evaluateFocusMilestones(records, simulatedUnlockIds);
-  }, [tasks.length, simulatedUnlockIds]);
+  const focusHistory = useFocusHistory();
+  const milestoneSummary = useMemo(() => evaluateFocusMilestones(focusHistory, simulatedUnlockIds), [focusHistory, simulatedUnlockIds]);
 
   const activeEquippedBadge = useMemo(() => {
     return (
-      milestoneSummary.badges.find(b => b.id === equippedBadgeId && b.isUnlocked) ||
-      milestoneSummary.badges.find(b => b.isUnlocked) ||
-      milestoneSummary.badges[0]
+      milestoneSummary.badges.find(b => b.id === equippedBadgeId && b.isUnlocked && !b.isSimulatedUnlock) ||
+      milestoneSummary.badges.find(b => b.isUnlocked && !b.isSimulatedUnlock)
     );
   }, [milestoneSummary, equippedBadgeId]);
 
-  const handleEquipMilestoneBadge = (badgeId: string) => {
+  const handleEquipMilestoneBadge = async (badgeId: string) => {
+    if (milestoneSummary.badges.find(badge => badge.id === badgeId)?.isSimulatedUnlock) return;
+    try { await saveEquippedBadgeId(badgeId); } catch { return; }
     setEquippedBadgeId(badgeId);
-    saveEquippedBadgeId(badgeId);
-    onUpdateUser({ equipped_badge_id: badgeId });
   };
 
   const handleToggleSimulateUnlock = (badgeId: string) => {
-    const records = PomodoroHistoryService.getHistory();
-    const updated = toggleSimulatedUnlockId(badgeId, records);
-    setSimulatedUnlockIds(updated);
-    if (updated.includes(badgeId)) {
-      handleEquipMilestoneBadge(badgeId);
-    }
+    setSimulatedUnlockIds(toggleSimulatedUnlockId(badgeId, focusHistory));
   };
 
   // 2-Hour Due Tasks Alert state
@@ -454,26 +447,32 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
     setNotifPermission(NotificationManager.getPermission());
   }, []);
 
-  const handleSelectAccentTheme = (themeKey: AccentColorKey) => {
-    onUpdateSettings({ accent_color: themeKey });
+  const handleSelectAccentTheme = async (themeKey: AccentColorKey) => {
+    try { await onUpdateSettings({ accent_color: themeKey }); } catch { return; }
     const targetTheme = ACCENT_THEMES[themeKey];
     setThemeSwitchFeedback(`已切换至「${targetTheme.name}」全局强调色`);
     setTimeout(() => setThemeSwitchFeedback(null), 3000);
   };
 
-  const handleSelectGlassPreset = (presetKey: PrimaryGlassPresetKey) => {
+  const handleSelectGlassPreset = async (presetKey: PrimaryGlassPresetKey) => {
     const targetPreset = GLASS_PRESETS[presetKey];
+    try { await onUpdateSettings({ glass_preset: presetKey }); } catch { return; }
     applyGlassPresetCssVars(targetPreset);
-    onUpdateSettings({ glass_preset: presetKey });
     setThemeSwitchFeedback(`✨ 已切换至「${targetPreset.name} (${targetPreset.englishName})」液态玻璃光学材质`);
     setTimeout(() => setThemeSwitchFeedback(null), 3000);
   };
 
-  const handleSaveProfile = () => {
-    onUpdateUser({
-      username: tempName,
-      major: tempMajor,
-    });
+  const handleToggleProfileEdit = () => {
+    if (!isEditing) {
+      setTempName(user.username);
+      setTempMajor(user.major);
+      profileBeforeEdit.current = { username: user.username, major: user.major };
+    }
+    setIsEditing(!isEditing);
+  };
+
+  const handleSaveProfile = async () => {
+    try { await onUpdateUser({ username: tempName, major: tempMajor }, profileBeforeEdit.current); } catch { return; }
     setIsEditing(false);
   };
 
@@ -617,7 +616,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => setIsEditing(!isEditing)}
+                  onClick={handleToggleProfileEdit}
                   className="px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 active:scale-95 text-white text-xs font-bold backdrop-blur-xl border border-white/25 transition-all cursor-pointer shadow-sm whitespace-nowrap shrink-0"
                 >
                   {isEditing ? '取消' : '编辑资料'}

@@ -16,29 +16,15 @@ import {
   INITIAL_CHAT_GROUPS
 } from '../mockGroupMessages';
 
+import { repository } from '../storage/repository';
+import { PRIVATE_LEGACY_KEYS } from '../storage/legacyMigration';
+
 const STORAGE_KEYS = {
-  RAW_MESSAGES: 'campus_os_raw_group_messages_v1',
-  EXTRACTED_TODOS: 'campus_os_ai_extracted_todos_v1',
-  RULES: 'campus_os_ai_rules_v1',
-  STATS: 'campus_os_todo_extraction_stats_v1',
+  RAW_MESSAGES: PRIVATE_LEGACY_KEYS.rawMessages,
+  EXTRACTED_TODOS: PRIVATE_LEGACY_KEYS.extractedTodos,
+  RULES: PRIVATE_LEGACY_KEYS.rules,
+  STATS: PRIVATE_LEGACY_KEYS.extractionStats,
 };
-
-function loadStorage<T>(key: string, fallback: T): T {
-  try {
-    const item = localStorage.getItem(key);
-    return item ? JSON.parse(item) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function saveStorage<T>(key: string, value: T): void {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch (e) {
-    console.warn(`[CampusOS GroupAI] Storage save error for ${key}:`, e);
-  }
-}
 
 // 核心 Prompt 模板定义
 export const PROMPTS = {
@@ -217,37 +203,37 @@ export const GroupMessageAIService = {
 
   // 获取原始群消息
   getRawMessages: (): RawGroupMessage[] => {
-    return loadStorage<RawGroupMessage[]>(STORAGE_KEYS.RAW_MESSAGES, INITIAL_RAW_MESSAGES);
+    return repository.readPrivate<RawGroupMessage[]>(STORAGE_KEYS.RAW_MESSAGES, INITIAL_RAW_MESSAGES);
   },
 
   // 保存原始消息
   saveRawMessages: (messages: RawGroupMessage[]) => {
-    saveStorage(STORAGE_KEYS.RAW_MESSAGES, messages);
+    repository.setPrivateDraft(STORAGE_KEYS.RAW_MESSAGES, messages);
   },
 
   // 获取已提取待办
   getExtractedTodos: (): AIExtractedTodo[] => {
-    return loadStorage<AIExtractedTodo[]>(STORAGE_KEYS.EXTRACTED_TODOS, INITIAL_EXTRACTED_TODOS);
+    return repository.readPrivate<AIExtractedTodo[]>(STORAGE_KEYS.EXTRACTED_TODOS, INITIAL_EXTRACTED_TODOS);
   },
 
   // 保存提取待办
   saveExtractedTodos: (todos: AIExtractedTodo[]) => {
-    saveStorage(STORAGE_KEYS.EXTRACTED_TODOS, todos);
+    repository.setPrivateDraft(STORAGE_KEYS.EXTRACTED_TODOS, todos);
   },
 
   // 获取规则
   getRules: (): AIRule[] => {
-    return loadStorage<AIRule[]>(STORAGE_KEYS.RULES, INITIAL_AI_RULES);
+    return repository.readPrivate<AIRule[]>(STORAGE_KEYS.RULES, INITIAL_AI_RULES);
   },
 
   // 保存规则
   saveRules: (rules: AIRule[]) => {
-    saveStorage(STORAGE_KEYS.RULES, rules);
+    repository.setPrivateDraft(STORAGE_KEYS.RULES, rules);
   },
 
   // 获取统计
   getStats: (): TodoExtractionStats => {
-    return loadStorage<TodoExtractionStats>(STORAGE_KEYS.STATS, INITIAL_EXTRACTION_STATS);
+    return repository.readPrivate<TodoExtractionStats>(STORAGE_KEYS.STATS, INITIAL_EXTRACTION_STATS);
   },
 
   // 单条消息提取流程
@@ -420,7 +406,7 @@ export const GroupMessageAIService = {
 
   // 保存统计
   saveStats: (stats: TodoExtractionStats) => {
-    saveStorage(STORAGE_KEYS.STATS, stats);
+    repository.setPrivateDraft(STORAGE_KEYS.STATS, stats);
   },
 
   // 模拟从剪贴板或手工粘贴新群聊消息

@@ -1,3 +1,4 @@
+import { useFocusHistory } from '../storage/useRepositoryValue';
 import { campusCalendarDate, campusDeadlineDate } from '../lib/campusClock';
 import React, { useState, useMemo } from 'react';
 import {
@@ -19,14 +20,12 @@ import {
   Sparkles,
   TrendingUp,
   Award,
-  Zap,
   Info,
   ChevronRight,
   Flame,
   ArrowUpRight
 } from 'lucide-react';
 import { Task, AppSettings, TabType } from '../types';
-import { PomodoroHistoryService, PomodoroHistoryRecord } from '../services/pomodoroHistory';
 import { getAccentTheme } from '../lib/accentTheme';
 
 interface WeeklyFocusTrendsChartProps {
@@ -66,9 +65,7 @@ export const WeeklyFocusTrendsChart: React.FC<WeeklyFocusTrendsChartProps> = ({
   const [selectedDayIndex, setSelectedDayIndex] = useState<number | null>(null);
 
   // Fetch Pomodoro history records
-  const historyRecords: PomodoroHistoryRecord[] = useMemo(() => {
-    return PomodoroHistoryService.getHistory();
-  }, []);
+  const historyRecords = useFocusHistory();
 
   // Format Date helper
   const formatDateKey = (d: Date): string => {
@@ -151,50 +148,8 @@ export const WeeklyFocusTrendsChart: React.FC<WeeklyFocusTrendsChartProps> = ({
 
       // Combine completed task titles
       const allTaskTitles = Array.from(new Set([...taskTitles, ...sessionInfo.tasks]));
-      let completedCount = allTaskTitles.length;
-
-      // Realistic baseline for historical days if no manual logs exist yet
-      let minutes = sessionInfo.minutes;
-      if (minutes === 0 && completedCount === 0 && dateStr < todayStr) {
-        const daySeed = d.getUTCDay();
-        if (daySeed === 1) { // Mon
-          minutes = 60;
-          completedCount = 2;
-          allTaskTitles.push('高等数学课后习题选解');
-          allTaskTitles.push('大学英语六级核心词汇');
-        } else if (daySeed === 2) { // Tue
-          minutes = 45;
-          completedCount = 1;
-          allTaskTitles.push('操作系统进程调度模拟');
-        } else if (daySeed === 3) { // Wed
-          minutes = 90;
-          completedCount = 3;
-          allTaskTitles.push('数据库 SQL 联表查询实验');
-          allTaskTitles.push('近代史学术论文草稿');
-          allTaskTitles.push('数据结构二叉树遍历');
-        } else if (daySeed === 4) { // Thu
-          minutes = 80;
-          completedCount = 2;
-          allTaskTitles.push('计算机网络 TCP 抓包分析');
-          allTaskTitles.push('线性代数特征值习题');
-        } else if (daySeed === 5) { // Fri
-          minutes = 110;
-          completedCount = 4;
-          allTaskTitles.push('编译原理词法语法分析');
-          allTaskTitles.push('概率论期中自测');
-          allTaskTitles.push('专业英语学术文献精读');
-          allTaskTitles.push('实验报告排版与提交');
-        } else if (daySeed === 6) { // Sat
-          minutes = 50;
-          completedCount = 1;
-          allTaskTitles.push('开源软件研讨与代码复现');
-        } else { // Sun
-          minutes = 70;
-          completedCount = 2;
-          allTaskTitles.push('下周学术日程复盘与排期');
-          allTaskTitles.push('微积分单元回顾');
-        }
-      }
+      const completedCount = allTaskTitles.length;
+      const minutes = sessionInfo.minutes;
 
       // Top Subject
       let topSubject = '自由专注自习';
@@ -226,7 +181,7 @@ export const WeeklyFocusTrendsChart: React.FC<WeeklyFocusTrendsChartProps> = ({
         focusValue,
         completedTasksCount: completedCount,
         completedTaskTitles: allTaskTitles,
-        sessionCount: sessionInfo.count > 0 ? sessionInfo.count : (minutes > 0 ? Math.ceil(minutes / 30) : 0),
+        sessionCount: sessionInfo.count,
         topSubject,
       };
     });

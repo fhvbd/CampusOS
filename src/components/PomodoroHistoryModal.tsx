@@ -1,3 +1,4 @@
+import { useFocusHistory } from '../storage/useRepositoryValue';
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -26,7 +27,7 @@ import {
   Tooltip,
   Cell
 } from 'recharts';
-import { PomodoroHistoryRecord, PomodoroHistoryService } from '../services/pomodoroHistory';
+import { PomodoroHistoryService } from '../services/pomodoroHistory';
 
 interface PomodoroHistoryModalProps {
   isOpen: boolean;
@@ -41,9 +42,7 @@ export const PomodoroHistoryModal: React.FC<PomodoroHistoryModalProps> = ({
   onSelectTopicAction,
   onStartSessionWithSubject,
 }) => {
-  const [historyRecords, setHistoryRecords] = useState<PomodoroHistoryRecord[]>(() =>
-    PomodoroHistoryService.getHistory()
-  );
+  const historyRecords = useFocusHistory();
   const [expandedRecordId, setExpandedRecordId] = useState<string | null>(null);
 
   if (!isOpen) return null;
@@ -73,8 +72,7 @@ export const PomodoroHistoryModal: React.FC<PomodoroHistoryModalProps> = ({
 
   const handleClear = () => {
     if (window.confirm('确定要清空历史专注记录吗？')) {
-      const empty = PomodoroHistoryService.clearHistory();
-      setHistoryRecords(empty);
+      void PomodoroHistoryService.clearHistory().catch(() => undefined);
     }
   };
 

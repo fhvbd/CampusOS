@@ -1,4 +1,6 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import { repository } from '../storage/repository';
+import { useFocusHistory } from '../storage/useRepositoryValue';
+import React, { useState, useMemo } from 'react';
 import { 
   History, 
   Clock, 
@@ -23,8 +25,6 @@ import {
   X
 } from 'lucide-react';
 import { 
-  PomodoroHistoryRecord, 
-  PomodoroHistoryService, 
   getRecordEfficiencyScore, 
   getEfficiencyRating 
 } from '../services/pomodoroHistory';
@@ -48,20 +48,12 @@ export const FocusSessionHistory: React.FC<FocusSessionHistoryProps> = ({
   className = '',
   refreshTrigger = 0,
 }) => {
-  const [records, setRecords] = useState<PomodoroHistoryRecord[]>(() => {
-    return PomodoroHistoryService.getHistory();
-  });
+  const records = useFocusHistory();
 
   const [activeFilter, setActiveFilter] = useState<'all' | 'high_efficiency' | 'long_session'>('all');
   const [selectedSubject, setSelectedSubject] = useState<string>('all');
   const [selectedDateFilter, setSelectedDateFilter] = useState<string | null>(null);
   const [expandedRecordId, setExpandedRecordId] = useState<string | null>(null);
-
-  // Sync records on trigger changes or storage events
-  useEffect(() => {
-    const loaded = PomodoroHistoryService.getHistory();
-    setRecords(loaded);
-  }, [refreshTrigger]);
 
   // Overall Statistics calculated across all records
   const stats = useMemo(() => {
@@ -137,8 +129,7 @@ export const FocusSessionHistory: React.FC<FocusSessionHistoryProps> = ({
   }, [records, activeFilter, selectedSubject, selectedDateFilter]);
 
   const handleRefresh = () => {
-    const reloaded = PomodoroHistoryService.getHistory();
-    setRecords(reloaded);
+    void repository.refresh().catch(() => undefined);
   };
 
   return (

@@ -1,3 +1,4 @@
+import { useFocusHistory } from '../storage/useRepositoryValue';
 import { campusCalendarDate } from '../lib/campusClock';
 import React, { useState, useMemo } from 'react';
 import {
@@ -33,7 +34,6 @@ import {
 } from 'lucide-react';
 import { Task, AppSettings, TabType, TaskCategory } from '../types';
 import { getAccentTheme } from '../lib/accentTheme';
-import { PomodoroHistoryService, PomodoroHistoryRecord } from '../services/pomodoroHistory';
 
 interface ThirtyDayTaskCompletionChartProps {
   tasks: Task[];
@@ -73,13 +73,7 @@ export const ThirtyDayTaskCompletionChart: React.FC<ThirtyDayTaskCompletionChart
   const [selectedDayIndex, setSelectedDayIndex] = useState<number>(29); // Default to today (index 29 of 0-29)
 
   // Retrieve Pomodoro records to incorporate completed task tags
-  const pomodoroRecords: PomodoroHistoryRecord[] = useMemo(() => {
-    try {
-      return PomodoroHistoryService.getHistory();
-    } catch {
-      return [];
-    }
-  }, []);
+  const pomodoroRecords = useFocusHistory();
 
   // Format Date helper
   const formatDateKey = (d: Date): string => {
@@ -132,36 +126,7 @@ export const ThirtyDayTaskCompletionChart: React.FC<ThirtyDayTaskCompletionChart
       }
     });
 
-    // Curated realistic task seed library for organic student schedule fill
-    const organicTaskSeeds: Record<number, { title: string; category: TaskCategory; priority: string }[]> = {
-      1: [
-        { title: '高等数学: 微分方程阶段测验习题', category: 'homework', priority: 'high' },
-        { title: '大学英语: Academic Writing 阶段小结', category: 'homework', priority: 'medium' }
-      ],
-      2: [
-        { title: '数据结构: 红黑树与哈希表实现', category: 'project', priority: 'high' },
-        { title: '大学物理: 电磁学阶段复习要点整理', category: 'exam', priority: 'medium' },
-        { title: '图书馆借阅文献归还与续借', category: 'campus', priority: 'low' }
-      ],
-      3: [
-        { title: '计算机系统基础: Cache缓存命中率分析实验', category: 'project', priority: 'high' },
-        { title: '马克思主义基本原理: 经典文选精读打卡', category: 'homework', priority: 'low' }
-      ],
-      4: [
-        { title: '线性代数: 特征值与二次型期中测验题解', category: 'exam', priority: 'high' },
-        { title: '电子工艺实习: 课程设计方案草稿编写', category: 'project', priority: 'medium' }
-      ],
-      5: [
-        { title: '学术讲座心得记录: 前沿AI系统设计', category: 'campus', priority: 'low' },
-        { title: 'Python算法研讨会: 动态规划专题练习', category: 'homework', priority: 'medium' }
-      ],
-      6: [
-        { title: '自习室周常整理与下一周攻坚规划', category: 'campus', priority: 'low' }
-      ],
-      0: [
-        { title: '周总结: 核心科目错题复盘与知识卡片归档', category: 'homework', priority: 'medium' }
-      ]
-    };
+
 
     // Construct 30 days starting from 29 days ago up to today
     for (let i = 29; i >= 0; i--) {
@@ -175,22 +140,6 @@ export const ThirtyDayTaskCompletionChart: React.FC<ThirtyDayTaskCompletionChart
       const userRecordedTasks = tasksByDate[dateKey] || [];
       const taskList: { title: string; category: TaskCategory | string; priority?: string }[] = [...userRecordedTasks];
 
-      // If user has few tasks recorded for this historic day, blend deterministic seed data
-      // so the student can visualize their full 30-day rhythm
-      if (taskList.length === 0) {
-        // Deterministic pseudo hash based on date string
-        const dayHash = dateKey.split('').reduce((acc, char) => acc + char.charCodeAt(0), 0);
-        const shouldHaveTasks = (dayHash % 7) !== 0; // ~85% active days
-        if (shouldHaveTasks) {
-          const seeds = organicTaskSeeds[dayOfWeekIdx] || [];
-          const countToTake = isWeekend ? (dayHash % 2) + 1 : (dayHash % 3) + 1;
-          for (let s = 0; s < Math.min(seeds.length, countToTake); s++) {
-            taskList.push(seeds[s]);
-          }
-        }
-      }
-
-      // Calculate category breakdown
       let homework = 0;
       let exam = 0;
       let project = 0;

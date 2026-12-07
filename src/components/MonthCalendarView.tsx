@@ -1,3 +1,6 @@
+import { repository, RepositoryConflictError } from '../storage/repository';
+import { useRepositoryValue } from '../storage/useRepositoryValue';
+import type { CalendarEventOverride } from '../storage/database';
 import { campusCalendarDate, campusDate, campusDeadlineDate, getSemesterWeek, normalizeCampusDeadline, utcDate } from '../lib/campusClock';
 import React, { useState, useMemo, useEffect } from 'react';
 import { 
@@ -37,16 +40,7 @@ import { Course, AppSettings, Task } from '../types';
 import { COURSE_COLOR_MAP, getFullDayName, getDayName } from '../lib/utils';
 import { detectTaskAutoTag, getTaskTagIcon } from '../lib/taskTags';
 
-const STORAGE_KEY_EVENT_OVERRIDES = 'campus_os_month_calendar_event_overrides_v1';
-
-export interface CalendarEventOverride {
-  id: string; // task or course id
-  type: 'task' | 'course';
-  title: string;
-  originalDate: string; // YYYY-MM-DD
-  newDate: string; // YYYY-MM-DD
-  movedAt: string;
-}
+const NO_OVERRIDES: Record<string, CalendarEventOverride> = {};
 
 interface MonthCalendarViewProps {
   courses: Course[];
@@ -54,7 +48,6 @@ interface MonthCalendarViewProps {
   settings: AppSettings;
   onSelectCourse: (course: Course) => void;
   onSelectTask?: (task: Task) => void;
-  onSaveTask?: (task: Task) => void;
 }
 
 export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
@@ -63,7 +56,6 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
   settings,
   onSelectCourse,
   onSelectTask,
-  onSaveTask,
 }) => {
   // Current displayed Month & Year (Default to current semester / today)
   const initialDate = useMemo(() => {
@@ -85,16 +77,7 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
   const [listFilter, setListFilter] = useState<'all' | 'high_priority' | 'deadlines' | 'courses' | 'exams'>('all');
   const [workloadFilter, setWorkloadFilter] = useState<'all' | 'deadlines' | 'exams' | 'heavy'>('all');
 
-  // Drag-and-Drop & LocalStorage State
-  const [eventOverrides, setEventOverrides] = useState<Record<string, CalendarEventOverride>>(() => {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY_EVENT_OVERRIDES);
-      return stored ? JSON.parse(stored) : {};
-    } catch (e) {
-      console.warn('Failed to parse calendar event overrides', e);
-      return {};
-    }
-  });
+  const eventOverrides = useRepositoryValue('calendarOverrides', NO_OVERRIDES);
 
   const [draggingItem, setDraggingItem] = useState<{
     id: string;
@@ -194,90 +177,70 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
     setDragOverDate(null);
   };
 
-  // Move Event Execution (Used by Drag-and-Drop and Modal Fallback)
-  const executeEventMove = (
+  function changeTaskDate(task: Task, date: string): Task {
+    const time = normalizeCampusDeadline(task.deadline)?.split(' ')[1];
+    return { ...task, deadline: time ? `${date} ${time}` : date };
+  }
+
+  const executeEventMove = async (
     item: { id: string; type: 'task' | 'course'; title: string; currentDate: string },
-    targetDateStr: string
+    targetDateStr: string,
   ) => {
-    if (item.currentDate === targetDateStr) return;
-
-    const overrideKey = item.type === 'course' ? `course_${item.id}` : item.id;
-    const newOverride: CalendarEventOverride = {
-      id: item.id,
-      type: item.type,
-      title: item.title,
-      originalDate: eventOverrides[overrideKey]?.originalDate || item.currentDate,
-      newDate: targetDateStr,
-      movedAt: new Date().toISOString(),
-    };
-
-    const updatedOverrides = {
-      ...eventOverrides,
-      [overrideKey]: newOverride,
-    };
-
-    setEventOverrides(updatedOverrides);
+    if (item.currentDate === targetDateStr) return true;
+    const key = item.type === 'course' ? `course_${item.id}` : item.id;
     try {
-      localStorage.setItem(STORAGE_KEY_EVENT_OVERRIDES, JSON.stringify(updatedOverrides));
-    } catch (e) {
-      console.warn('LocalStorage save error', e);
-    }
+      await repository.transact(['calendarOverrides', 'tasks'], current => {
+        const overrides = current.calendarOverrides ?? {};
+        if (JSON.stringify(overrides[key]) !== JSON.stringify(eventOverrides[key])) throw new RepositoryConflictError();
+        const nextOverride: CalendarEventOverride = {
+          id: item.id, type: item.type, title: item.title,
+          originalDate: overrides[key]?.originalDate ?? item.currentDate,
+          newDate: targetDateStr, movedAt: new Date().toISOString(),
+        };
+        const changes = {
+          calendarOverrides: { ...overrides, [key]: nextOverride },
+          tasks: item.type === 'task' ? current.tasks?.map(task => task.id === item.id ? changeTaskDate(task, targetDateStr) : task) : undefined,
+        };
+        return { changes, result: undefined };
+      });
+    } catch { return false; }
 
-    // If it's a task and onSaveTask is available, sync the deadline into global tasks state
-    if (item.type === 'task') {
-      const taskObj = tasks.find(t => t.id === item.id);
-      if (taskObj && onSaveTask) {
-        const timePart = normalizeCampusDeadline(taskObj.deadline)?.split(' ')[1];
-        onSaveTask({
-          ...taskObj,
-          deadline: timePart ? targetDateStr + ' ' + timePart : targetDateStr,
-        });
-      }
-    }
-
-    // Show feedback toast
-    setToastMessage(`已将「${item.title}」排期调整至 ${targetDateStr}，已持久化至本地存储！`);
+    setToastMessage(`已将「${item.title}」排期调整至 ${targetDateStr}，已保存到本机`);
     setTimeout(() => setToastMessage(null), 3500);
+    return true;
   };
 
-  // Revert a single event's override
-  const handleRevertSingleOverride = (overrideKey: string) => {
-    const override = eventOverrides[overrideKey];
+  const handleRevertSingleOverride = async (key: string) => {
+    const override = eventOverrides[key];
     if (!override) return;
-
-    const copy = { ...eventOverrides };
-    delete copy[overrideKey];
-    setEventOverrides(copy);
     try {
-      localStorage.setItem(STORAGE_KEY_EVENT_OVERRIDES, JSON.stringify(copy));
-    } catch (e) {}
-
-    // If task, reset deadline back to original
-    if (override.type === 'task') {
-      const taskObj = tasks.find(t => t.id === override.id);
-      if (taskObj && onSaveTask) {
-        const timePart = normalizeCampusDeadline(taskObj.deadline)?.split(' ')[1];
-        onSaveTask({
-          ...taskObj,
-          deadline: timePart ? override.originalDate + ' ' + timePart : override.originalDate,
-        });
-      }
-    }
-
+      await repository.transact(['calendarOverrides', 'tasks'], current => {
+        const overrides = { ...current.calendarOverrides };
+        if (JSON.stringify(overrides[key]) !== JSON.stringify(override)) throw new RepositoryConflictError();
+        delete overrides[key];
+        const tasks = override.type === 'task' ? current.tasks?.map(task =>
+          task.id === override.id ? changeTaskDate(task, override.originalDate) : task) : undefined;
+        return { changes: { calendarOverrides: overrides, tasks }, result: undefined };
+      });
+    } catch { return; }
     setToastMessage(`已恢复「${override.title}」的原始日期 (${override.originalDate})`);
     setTimeout(() => setToastMessage(null), 3000);
   };
 
-  // Revert all event overrides
-  const handleResetAllOverrides = () => {
-    if (window.confirm('确认撤销所有拖拽调期排程，恢复默认校历与待办日期吗？')) {
-      setEventOverrides({});
-      try {
-        localStorage.removeItem(STORAGE_KEY_EVENT_OVERRIDES);
-      } catch (e) {}
-      setToastMessage('已恢复所有课程与待办的默认初始排期！');
-      setTimeout(() => setToastMessage(null), 3000);
-    }
+  const handleResetAllOverrides = async () => {
+    if (!window.confirm('确认撤销所有拖拽调期排程，恢复默认校历与待办日期吗？')) return;
+    try {
+      await repository.transact(['calendarOverrides', 'tasks'], current => {
+        if (JSON.stringify(current.calendarOverrides ?? {}) !== JSON.stringify(eventOverrides)) throw new RepositoryConflictError();
+        const tasks = current.tasks?.map(task => {
+          const override = eventOverrides[task.id];
+          return override?.type === 'task' ? changeTaskDate(task, override.originalDate) : task;
+        });
+        return { changes: { calendarOverrides: {}, tasks }, result: undefined };
+      });
+    } catch { return; }
+    setToastMessage('已恢复所有课程与待办的初始排期');
+    setTimeout(() => setToastMessage(null), 3000);
   };
 
   // Days in current month
@@ -1719,9 +1682,8 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  if (targetRescheduleDate) {
-                    executeEventMove(rescheduleModalItem, targetRescheduleDate);
+                onClick={async () => {
+                  if (targetRescheduleDate && await executeEventMove(rescheduleModalItem, targetRescheduleDate)) {
                     setRescheduleModalItem(null);
                   }
                 }}
