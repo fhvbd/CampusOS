@@ -2,6 +2,8 @@ import { campusWeekday } from '../lib/campusClock';
 import { courseOccurrenceKey, coursesInWeek, NO_CALENDAR_OVERRIDES } from '../lib/courseOccurrences';
 import { useRepositoryValue } from '../storage/useRepositoryValue';
 import React, { useState } from 'react';
+import { lazy, Suspense } from 'react';
+import { LoadingContent } from './LoadingContent';
 import { 
   ChevronLeft, 
   ChevronRight, 
@@ -20,7 +22,7 @@ import {
 import { Course, AppSettings, Task } from '../types';
 import { PERIOD_TIMES, COURSE_COLOR_MAP, getDayName, getFullDayName } from '../lib/utils';
 import { MonthCalendarView } from './MonthCalendarView';
-import { ScheduleDeepWorkVisualizer } from './ScheduleDeepWorkVisualizer';
+const ScheduleDeepWorkVisualizer = lazy(() => import('./ScheduleDeepWorkVisualizer').then(module => ({ default: module.ScheduleDeepWorkVisualizer })));
 
 interface ScheduleTabProps {
   courses: Course[];
@@ -281,7 +283,14 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                   return (
                     <div
                       key={courseOccurrenceKey(course.id, originalDate)}
+                      role="button" tabIndex={0}
                       onClick={() => onSelectCourse(course)}
+                      onKeyDown={event => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          onSelectCourse(course);
+                        }
+                      }}
                       className="glass-panel-interactive rounded-3xl p-6 cursor-pointer flex items-center justify-between gap-5"
                     >
                       <div className="flex items-center gap-5">
@@ -332,7 +341,14 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
             {examCourses.map(course => (
               <div
                 key={course.id}
+                role="button" tabIndex={0}
                 onClick={() => onSelectCourse(course)}
+                onKeyDown={event => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    onSelectCourse(course);
+                  }
+                }}
                 className="glass-panel-interactive rounded-3xl p-6 cursor-pointer space-y-4 shadow-sm"
               >
                 <div className="flex items-center justify-between">
@@ -378,14 +394,16 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
       )}
 
       {/* 4.5. Deep-Work & Restorative Break Pattern Visualization Card */}
-      <ScheduleDeepWorkVisualizer
-        courses={weekCourses.map(({ course, day }) => ({ ...course, day_of_week: day, weeks: [selectedWeek] }))}
-        tasks={tasks}
-        selectedWeek={selectedWeek}
-        selectedDay={viewMode === 'day' ? selectedDay : undefined}
-        onSaveTask={onSaveTask}
-        onSelectTask={onSelectTask}
-      />
+      <Suspense fallback={<LoadingContent />}>
+        <ScheduleDeepWorkVisualizer
+          courses={weekCourses.map(({ course, day }) => ({ ...course, day_of_week: day, weeks: [selectedWeek] }))}
+          tasks={tasks}
+          selectedWeek={selectedWeek}
+          selectedDay={viewMode === 'day' ? selectedDay : undefined}
+          onSaveTask={onSaveTask}
+          onSelectTask={onSelectTask}
+        />
+      </Suspense>
 
       {/* 5. AI Study Plan Generator Banner (Liquid Glass Holographic with Breathing Room) */}
       <div className="glass-panel rounded-3xl p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-6 border border-purple-300/60 bg-linear-to-r from-purple-500/10 via-indigo-500/10 to-blue-500/10 shadow-md shadow-purple-500/5">

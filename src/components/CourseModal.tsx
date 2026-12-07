@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { Course } from '../types';
 import { COURSE_COLOR_MAP, PERIOD_TIMES, getDayName, getFullDayName } from '../lib/utils';
+import { DialogScope } from './DialogScope';
 
 interface CourseModalProps {
   course?: Course | null;
@@ -103,7 +104,7 @@ const CourseModalContent: React.FC<Omit<CourseModalProps, 'isOpen'>> = ({
   const colorOptions = ['blue', 'indigo', 'emerald', 'amber', 'rose', 'purple', 'cyan'];
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-md flex items-center justify-center p-4">
+    <DialogScope label="课程详情与编辑" onClose={onClose} overlayClassName="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-md flex items-center justify-center p-4">
       <div className="glass-panel rounded-3xl max-w-xl w-full max-h-[90vh] overflow-y-auto shadow-2xl border border-white/80 backdrop-blur-2xl flex flex-col">
         
         {/* Header */}
@@ -387,6 +388,6 @@ const CourseModalContent: React.FC<Omit<CourseModalProps, 'isOpen'>> = ({
         )}
 
       </div>
-    </div>
+    </DialogScope>
   );
 };

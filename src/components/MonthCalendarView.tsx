@@ -1,4 +1,5 @@
 import { repository, RepositoryConflictError } from '../storage/repository';
+import { CalendarRescheduleDialog } from './CalendarRescheduleDialog';
 import { useRepositoryValue } from '../storage/useRepositoryValue';
 import { courseOccurrenceKey, coursesOnDate, moveCourseOccurrence, NO_CALENDAR_OVERRIDES, type CourseOccurrence } from '../lib/courseOccurrences';
 import type { CalendarEventOverride } from '../storage/database';
@@ -91,7 +92,6 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
 
   // Quick Reschedule Modal State (Mobile fallback)
   const [rescheduleModalItem, setRescheduleModalItem] = useState<CalendarMove | null>(null);
-  const [targetRescheduleDate, setTargetRescheduleDate] = useState<string>('');
 
   const year = currentDate.getUTCFullYear();
   const month = currentDate.getUTCMonth(); // 0-indexed
@@ -481,7 +481,7 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
       
       {/* Toast Alert Banner */}
       {toastMessage && (
-        <div className="fixed top-20 right-4 z-50 max-w-md p-4 rounded-2xl bg-slate-900/95 text-white shadow-2xl border border-white/20 backdrop-blur-xl flex items-center gap-3 animate-in fade-in slide-in-from-top-3 duration-200">
+        <div role="status" className="fixed top-20 right-4 z-50 max-w-md p-4 rounded-2xl bg-slate-900/95 text-white shadow-2xl border border-white/20 backdrop-blur-xl flex items-center gap-3 animate-in fade-in slide-in-from-top-3 duration-200">
           <CheckCircle2 className="h-5 w-5 text-emerald-400 shrink-0" />
           <span className="text-xs font-bold leading-relaxed">{toastMessage}</span>
         </div>
@@ -904,7 +904,7 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
                     {/* Top Row: Date Number & Semester Week / Today Tag / Workload Badges */}
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-1 flex-wrap">
-                        <span
+                        <button type="button" aria-label={cell.dateStr} aria-pressed={isSelected}
                           className={`inline-flex items-center justify-center text-xs font-black h-6 w-6 rounded-lg ${
                             cell.isToday
                               ? 'bg-blue-600 text-white shadow-xs'
@@ -916,7 +916,7 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
                           }`}
                         >
                           {cell.dayNumber}
-                        </span>
+                        </button>
 
                         {cell.isToday && (
                           <span className="text-[9px] font-black text-blue-600 hidden sm:inline">
@@ -994,7 +994,7 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
                       {cell.highPriorityDeadlines.map(task => {
                         const isOverridden = !!eventOverrides[task.id];
                         return (
-                          <div
+                          <button type="button"
                             key={`task-high-${task.id}`}
                             draggable
                             onDragStart={(e) =>
@@ -1024,7 +1024,7 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
                             {isOverridden && (
                               <span className="text-[8px] bg-purple-600 text-white px-1 rounded font-normal shrink-0">调</span>
                             )}
-                          </div>
+                          </button>
                         );
                       })}
 
@@ -1208,7 +1208,6 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
                               <button type="button" onClick={event => {
                                 event.stopPropagation();
                                 setRescheduleModalItem(occurrenceMove(occurrence));
-                                setTargetRescheduleDate(date);
                               }}>单次改期</button>
                               {date !== originalDate && <button type="button" onClick={event => {
                                 event.stopPropagation();
@@ -1363,7 +1362,10 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
                                 </div>
 
                                 <h4 className={`font-bold text-xs sm:text-sm text-slate-900 group-hover:text-indigo-600 transition-colors truncate ${task.is_completed ? 'line-through text-slate-400' : ''}`}>
-                                  {task.title}
+                                  {onSelectTask ? (
+                                    <button type="button" className="text-left underline-offset-2 hover:underline"
+                                      onClick={event => { event.stopPropagation(); onSelectTask(task); }}>{task.title}</button>
+                                  ) : task.title}
                                 </h4>
 
                                 <div className="flex items-center gap-2 text-[11px] text-slate-500 font-mono">
@@ -1391,10 +1393,9 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
                                     title: task.title,
                                     currentDate: selectedDayCell.dateStr,
                                   });
-                                  setTargetRescheduleDate(selectedDayCell.dateStr);
                                 }}
                                 className="p-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold transition-all cursor-pointer"
-                                title="手动调整排期日期"
+                                title="手动调整排期日期" aria-label="手动调整排期日期"
                               >
                                 <Move className="h-3.5 w-3.5" />
                               </button>
@@ -1650,62 +1651,13 @@ export const MonthCalendarView: React.FC<MonthCalendarViewProps> = ({
         </div>
       )}
 
-      {/* 4. QUICK RESCHEDULE MODAL (Mobile Fallback) */}
       {rescheduleModalItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-md animate-in fade-in duration-200">
-          <div className="w-full max-w-md p-6 rounded-3xl bg-white shadow-2xl border border-slate-200 space-y-4 animate-in zoom-in-95 duration-200">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-                <Move className="h-4 w-4 text-indigo-600" />
-                <span>调整排期日期</span>
-              </h3>
-              <button
-                onClick={() => setRescheduleModalItem(null)}
-                className="text-xs font-bold text-slate-400 hover:text-slate-700 cursor-pointer"
-              >
-                关闭
-              </button>
-            </div>
-
-            <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-1">
-              <div className="text-xs font-black text-slate-800">{rescheduleModalItem.title}</div>
-              <div className="text-[11px] text-slate-500">
-                当前设定日期：<span className="font-mono font-bold text-slate-700">{rescheduleModalItem.currentDate}</span>
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700">选择移动至的目标日期：</label>
-              <input
-                type="date"
-                value={targetRescheduleDate}
-                onChange={(e) => setTargetRescheduleDate(e.target.value)}
-                className="w-full px-4 py-2.5 rounded-xl border border-slate-300 font-bold text-slate-800 text-sm focus:outline-hidden focus:ring-2 focus:ring-indigo-500 cursor-pointer"
-              />
-            </div>
-
-            <div className="flex items-center justify-end gap-2.5 pt-2">
-              <button
-                type="button"
-                onClick={() => setRescheduleModalItem(null)}
-                className="px-4 py-2 rounded-xl text-slate-600 hover:bg-slate-100 text-xs font-bold transition-all cursor-pointer"
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  if (targetRescheduleDate && await executeEventMove(rescheduleModalItem, targetRescheduleDate)) {
-                    setRescheduleModalItem(null);
-                  }
-                }}
-                className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black transition-all shadow-md active:scale-95 cursor-pointer"
-              >
-                确认移动排期
-              </button>
-            </div>
-          </div>
-        </div>
+        <CalendarRescheduleDialog
+          title={rescheduleModalItem.title}
+          currentDate={rescheduleModalItem.currentDate}
+          onSave={date => executeEventMove(rescheduleModalItem, date)}
+          onClose={() => setRescheduleModalItem(null)}
+        />
       )}
 
     </div>
