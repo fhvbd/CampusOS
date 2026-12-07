@@ -34,5 +34,7 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 3000,
     allowedHosts: ['localhost', '127.0.0.1'],
+    // Playwright 会写入 HTML 轨迹资源，忽略测试产物以避免触发整页刷新。
+    watch: { ignored: ['**/test-results/**', '**/playwright-report/**', '**/.npm-cache/**'] },
   }
 });

@@ -489,3 +489,85 @@ test('T11：文本附件四状态、当前档案、离线回执与计划写入�
     await server.stop();
   }
 });
+
+test('阶段 4：键盘能进入搜索、循环焦点并返回原入口', async ({ page }) => {
+  const server = await startProduction(await availablePort());
+  try {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(server.origin);
+    await expect(page.locator('#main-content')).toBeVisible();
+    const skip = page.getByRole('link', { name: '跳到主内容' });
+    await page.keyboard.press('Tab');
+    await expect(skip).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#main-content')).toBeFocused();
+
+    const courseTab = page.locator('#nav-desktop-schedule');
+    await courseTab.focus();
+    await page.keyboard.press('Control+k');
+    const search = page.getByRole('dialog', { name: '全局搜索' });
+    const query = search.getByPlaceholder(/^搜索课程/);
+    await expect(query).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(search.locator(':focus')).toHaveCount(1);
+    await page.keyboard.press('Tab');
+    await expect(query).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(search).toHaveCount(0);
+    await expect(courseTab).toBeFocused();
+    expect(await page.locator('.animate-orb-1')
+      .evaluate(orb => Number.parseFloat(getComputedStyle(orb).animationDuration))).toBeLessThan(0.001);
+  } finally {
+    await server.stop();
+  }
+});
+
+test('阶段 4：窄屏编辑截止时间，保存后回到原课表月历', async ({ page }) => {
+  const server = await startProduction(await availablePort());
+  try {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.clock.setFixedTime(new Date('2026-12-07T02:00:00Z'));
+    await page.goto(server.origin);
+    await page.getByRole('button', { name: /^新建学习\/作业待办/ }).click();
+    await page.getByLabel('待办标题').fill('移动端截止时间回归');
+    await page.getByRole('button', { name: '保存待办', exact: true }).click();
+
+    await page.locator('#nav-mobile-schedule').click();
+    await page.getByRole('button', { name: '月历与日程' }).click();
+    const day = page.getByRole('button', { name: '2026-12-07', exact: true });
+    await day.click();
+    const task = page.getByRole('button', { name: '移动端截止时间回归', exact: true }).last();
+    await task.click();
+    const dialog = page.getByRole('dialog', { name: '待办编辑器' });
+    await dialog.getByLabel('截止日期', { exact: true }).fill('2026-12-07');
+    await dialog.getByLabel('指定具体截止时点').check();
+    await dialog.getByLabel('截止时间', { exact: true }).fill('18:45');
+    const save = dialog.getByRole('button', { name: '保存待办', exact: true });
+    await expect(save).toBeInViewport();
+    await save.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(day).toHaveAttribute('aria-pressed', 'true');
+    await expect(task).toBeFocused();
+    expect(await testCoreRecord(page, 'tasks')).toMatchObject([{ title: '移动端截止时间回归', deadline: '2026-12-07 18:45' }]);
+  } finally {
+    await server.stop();
+  }
+});
+
+test('阶段 4：异步页面加载失败后可从错误界面返回首页', async ({ browser }) => {
+  const server = await startProduction(await availablePort());
+  const context = await browser.newContext({ serviceWorkers: 'block' });
+  try {
+    await context.route('**/assets/ScheduleTab-*.js', route => route.abort());
+    const page = await context.newPage();
+    await page.goto(server.origin);
+    await page.locator('#nav-desktop-schedule').click();
+    await expect(page.getByRole('alert')).toContainText('请重新打开首页');
+    await expect(page.getByRole('button', { name: '重新加载应用' })).toBeVisible();
+    await page.getByRole('button', { name: '返回首页' }).click();
+    await expect(page.locator('#nav-desktop-home')).toHaveAttribute('aria-current', 'page');
+  } finally {
+    await context.close();
+    await server.stop();
+  }
+});
